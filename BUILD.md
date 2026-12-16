@@ -18,7 +18,8 @@
 脚本显式指定 Windows amd64 和 CGO_ENABLED=0。依次执行 npm ci、tsc、Vite、资源编译、Go 测试、生产链接、许可收集和白名单打包。开发时可执行 `.\build.ps1 -SkipInstall -NoPackage`。构建使用 `desktop,production,wv2runtime.error`，缺少 WebView2 时不触发安装。未包含代码签名。输出如下。
 
 - `out/DesktopHub.exe` 标准模式单文件。
-- `out/DesktopHub-1.1.1-windows-amd64-portable.zip` 便携包，含便携标记、文档和配置样本。
+- `out/DesktopHub-1.2.0-windows-amd64-portable.zip` 便携包，含便携标记、文档、配置样本与插件示例。
+- `out/weekday.dhplugin` 本地导入示例，便携包的 `examples` 目录中包含同一份文件。
 - `out/THIRD_PARTY_NOTICES.txt` 与 `out/SHA256SUMS.txt`。
 
 构建前端前没有 `frontend/dist`，此时直接在根执行 `go build` 会缺少嵌入资源。请先运行构建脚本。本机 Go 工具链为 386，独立执行命令也需设置 GOARCH。
@@ -55,10 +56,13 @@ go vet ./...
 .\tests\package.ps1
 go test -run '^$' -bench BenchmarkSearch50K -benchtime=15x ./internal/search/nativeindex
 .\tests\webview.ps1
+go test -tags pluginintegration -run TestWidget -count=1 -v ./internal/plugins
 .\tests\performance.ps1 -ClosePanel
 ```
 
-WebView2 脚本会创建临时模拟目录并短暂显示界面，保存八页及深色、窄窗预览。只在 `e2e` 编译标签中启用内嵌页面验收。性能脚本使用生产 EXE，测量主进程及其窗口和 WebView2 后代进程，再次启动同一模拟实例验证唤回。请在无其他模拟实例的交互桌面顺序运行。
+WebView2 脚本会创建临时模拟目录并短暂显示界面，保存九页及深色、窄窗预览。只在 `e2e` 编译标签中启用内嵌页面验收，并将插件文件选择器替换为示例路径。
+
+插件集成测试需要先构建 `out/DesktopHub.exe`。测试在临时目录创建独立数据库和 WebView2 配置，实际启动插件小窗，检查七个页面的交互、脚本隔离、状态恢复和位置。测试时请保持交互桌面可见。性能脚本使用生产 EXE，测量主进程及其窗口和 WebView2 后代进程，再次启动同一模拟实例验证唤回。请在无其他模拟实例的交互桌面顺序运行。
 
 ### 快速访问图标验收
 

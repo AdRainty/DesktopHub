@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "hub.clock",
+  "name": "桌面时钟",
+  "version": "1.0.0",
+  "author": "Desktop Hub",
+  "description": "显示本地时间和日期，点击切换 12 或 24 小时制。",
+  "category": "时间",
+  "width": 316,
+  "height": 185
+}

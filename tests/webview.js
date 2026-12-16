@@ -51,6 +51,7 @@
       "定时关机",
       "会话保活",
       "快捷启动",
+      "插件市场",
       "截图与录屏",
       "文件搜索",
       "通用设置",
@@ -140,6 +141,132 @@
       "pinned folder icon",
     );
     await api.DeleteShortcut(pinned.ID);
+    const pluginPage = pages.indexOf("插件市场");
+    const openMarket = () =>
+      document.querySelectorAll("aside button")[pluginPage].click();
+    openMarket();
+    await until(
+      () => document.querySelectorAll(".plugin-card").length === 6,
+      "built-in catalogue",
+    );
+    const plugin = (id) => document.querySelector('[data-plugin="' + id + '"]');
+    const button = (root, label) =>
+      [...root.querySelectorAll("button")].find(
+        (b) => b.textContent.trim() === label && !b.disabled,
+      );
+    const invoke = async (root, label) => {
+      await until(() => root() && button(root(), label), "button " + label);
+      button(root(), label).click();
+    };
+    const market = () => document.querySelector(".market");
+    const dialog = () => document.querySelector(".plugin-dialog[open]");
+    const clock = () => plugin("hub.clock");
+    const localCard = () => plugin("example.weekday");
+    const search = document.querySelector(".market-search input");
+    await invoke(market, "时间");
+    await until(
+      () =>
+        clock() &&
+        plugin("hub.progress") &&
+        document.querySelectorAll(".plugin-card").length === 2,
+      "filter by category",
+    );
+    enter(search, "missing-plugin");
+    await invoke(market, "清除筛选");
+    await until(
+      () =>
+        !search.value && document.querySelectorAll(".plugin-card").length === 6,
+      "reset filters",
+    );
+    enter(search, "时钟");
+    await until(
+      () => clock() && document.querySelectorAll(".plugin-card").length === 1,
+      "plugin search",
+    );
+    enter(search, "");
+    await invoke(clock, "安装");
+    await until(() => button(clock(), "启用"), "clock installed, not started");
+    check(
+      !(await api.Plugins()).some((i) => i.enabled),
+      "install must not execute code",
+    );
+    await invoke(clock, "管理");
+    await until(() => dialog(), "plugin detail");
+    await delay(200);
+    await snapshot("plugins-detail");
+    await invoke(dialog, "启用");
+    await until(
+      () => clock() && button(clock(), "显示"),
+      "real clock WebView2 child",
+    );
+    await invoke(clock, "显示");
+    document.querySelector('[data-view="running"]').click();
+    await until(
+      () => clock() && document.querySelectorAll(".plugin-card").length === 1,
+      "running view",
+    );
+    await invoke(clock, "停用");
+    await until(
+      () => document.querySelector(".market-empty"),
+      "running view refreshed",
+    );
+    document.querySelector('[data-view="builtin"]').click();
+    await until(() => clock(), "return to catalogue");
+    await until(() => button(clock(), "启用"), "stop clock");
+    await invoke(market, "本地导入");
+    await until(() => dialog(), "import choices");
+    dialog().querySelectorAll(".plugin-pick")[1].click();
+    await until(
+      () => dialog()?.textContent.includes("example.weekday"),
+      "folder import preview",
+    );
+    await invoke(dialog, "取消");
+    await until(() => !dialog(), "cancel import");
+    check((await api.Plugins()).length === 6, "cancelled import persisted");
+    await invoke(market, "本地导入");
+    await until(() => dialog(), "choose archive");
+    dialog().querySelector(".plugin-pick").click();
+    await until(
+      () => dialog()?.textContent.includes("example.weekday"),
+      "ZIP import preview",
+    );
+    await delay(160);
+    await snapshot("plugins-import");
+    await invoke(dialog, "确认安装");
+    await until(
+      () => localCard() && button(localCard(), "启用"),
+      "local install",
+    );
+    await invoke(localCard, "启用");
+    await until(() => button(localCard(), "显示"), "local widget running");
+    const current = (await api.Plugins()).find(
+      (p) => p.id === "example.weekday",
+    );
+    check(
+      current.running && !current.issue && current.source === "local",
+      "local widget error",
+    );
+    document.querySelector(".market .toast")?.click();
+    await delay(160);
+    await snapshot("plugins-installed");
+    await invoke(localCard, "停用");
+    await until(() => button(localCard(), "启用"), "stop local");
+    await invoke(localCard, "管理");
+    await invoke(dialog, "卸载");
+    await invoke(dialog, "取消");
+    await until(() => !dialog() && localCard(), "cancel removal");
+    await invoke(localCard, "管理");
+    await invoke(dialog, "卸载");
+    await invoke(dialog, "确认卸载");
+    await until(() => !localCard(), "uninstall local");
+    await invoke(clock, "管理");
+    await invoke(dialog, "卸载");
+    await invoke(dialog, "确认卸载");
+    await until(
+      () => document.querySelector(".market-empty"),
+      "empty installed view",
+    );
+    check(!(await api.Plugins()).some((i) => i.installed), "registry cleanup");
     const capturePage = pages.indexOf("截图与录屏");
     document.querySelectorAll("aside button")[capturePage].click();
     await until(
@@ -191,7 +318,18 @@
       "compact capture overflow",
     );
     await snapshot("capture-dark");
+    openMarket();
+    await until(() => clock(), "dark plugin market");
+    await delay(300);
+    check(
+      document.querySelector("main").scrollWidth <=
+        document.querySelector("main").clientWidth + 1,
+      "plugins overflow",
+    );
+    await snapshot("plugins-narrow");
     window.runtime.WindowSetSize(1060, 738);
+    await delay(400);
+    await snapshot("plugins-dark");
     document.querySelector("aside button").click();
     await delay(300);
     await snapshot("dark");

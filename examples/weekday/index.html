@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  body {
+    display: grid;
+    place-content: center;
+    text-align: center;
+    gap: 10px;
+  }
+  button {
+    font-size: 26px;
+    font-weight: 600;
+    color: #b7eade;
+  }
+</style>
+<body>
+  <button id="date" title="切换周 / 年视图"></button>
+  <span id="count"></span>
+
+  <script>
+    let weekly = !!hub.state.weekly;
+    const date = document.getElementById("date");
+    function render() {
+      const now = new Date();
+      date.textContent = now.toLocaleDateString("zh-CN", {
+        month: "long",
+        day: "numeric",
+        weekday: "long",
+      });
+      const first = Date.UTC(now.getFullYear(), 0, 1);
+      const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+      const day = (today - first) / 86400000 + 1;
+      document.getElementById("count").textContent = weekly
+        ? "本周第 " + (now.getDay() || 7) + " 天"
+        : "今年第 " + day + " 天";
+    }
+    date.onclick = () => {
+      weekly = !weekly;
+      hub.save({ weekly });
+      render();
+    };
+    render();
+    setInterval(render, 60000);
+  </script>
+</body>

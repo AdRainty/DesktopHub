@@ -6,6 +6,7 @@ import (
 	"desktophub/internal/eventbus"
 	"desktophub/internal/keepalive"
 	platform "desktophub/internal/platform/windows"
+	"desktophub/internal/plugins"
 	"desktophub/internal/scheduler"
 	"desktophub/internal/storage"
 
@@ -23,6 +24,7 @@ type Hub struct {
 	ready               chan struct{}
 	quick               shortcuts
 	screen              platform.ScreenTools
+	plugins             *plugins.Manager
 	planner             *scheduler.Engine
 	power               *keepalive.Controller
 	changed             chan struct{}
@@ -111,6 +113,7 @@ func (h *Hub) start(ctx context.Context) error {
 	h.startLauncher()
 	h.startCapture()
 	h.startPower()
+	h.startPlugins()
 	h.db.Record("程序启动", "Windows amd64")
 	h.bus.On("config", func(any) { h.panel.Refresh() })
 	return nil
@@ -119,6 +122,9 @@ func (h *Hub) Stop() {
 	if h.cancel != nil {
 		h.cancel()
 		h.panel.Close()
+		if h.plugins != nil {
+			h.plugins.Close()
+		}
 		h.shell.Call(func() error { h.screen.Close(); return nil })
 		h.screen.Wait()
 		h.files.index.Close()
@@ -138,7 +144,7 @@ func (h *Hub) menu() []platform.Action {
 	items := []platform.Action{{Title: "快速访问", ID: "quick"}, {Title: "打开 Desktop Hub", ID: "home"}}
 	items = append(items, h.captureMenu()...)
 	items = append(items, h.powerMenu()...)
-	items = append(items, platform.Action{Title: "文件索引", ID: "index"})
+	items = append(items, platform.Action{Title: "文件索引", ID: "index"}, platform.Action{Title: "插件市场", ID: "plugins"})
 	return append(items, platform.Action{Title: "通用设置", ID: "settings"}, platform.Action{Title: "退出", ID: "quit"})
 }
 func (h *Hub) action(id string) {

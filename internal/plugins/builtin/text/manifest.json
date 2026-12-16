@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "hub.text",
+  "name": "字数统计",
+  "version": "1.0.0",
+  "author": "Desktop Hub",
+  "description": "粘贴文字，实时统计字符数、汉字数与非空行数。",
+  "category": "工具",
+  "width": 335,
+  "height": 249
+}

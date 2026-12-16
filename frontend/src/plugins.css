@@ -1,0 +1,457 @@
+.market {
+  container: market / inline-size;
+}
+main:has(> .market) {
+  padding-bottom: 18px;
+}
+.market header {
+  margin-bottom: 14px;
+}
+.market header button {
+  font-size: 13px;
+  gap: 7px;
+  padding: 8px 14px;
+  box-shadow: 0 2px 5px #1f4dbc1a;
+}
+.market-bar,
+.market-tabs,
+.market-search,
+.market-categories,
+.plugin-top,
+.plugin-controls,
+.plugin-meta,
+.plugin-meta span,
+.plugin-id,
+.plugin-ops {
+  display: flex;
+  align-items: center;
+}
+.market-bar {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  gap: 12px;
+  min-height: 52px;
+}
+.market-tabs {
+  gap: 20px;
+}
+.market-tabs button,
+.market-categories button,
+.plugin-more,
+.plugin-clear {
+  border: none;
+  background: transparent;
+  color: var(--sub);
+  padding: 0;
+}
+.market-tabs button {
+  border-radius: 0;
+  height: 52px;
+  position: relative;
+  gap: 6px;
+}
+.market-tabs button[aria-pressed="true"] {
+  color: var(--accent);
+  font-weight: 650;
+}
+.market-tabs button[aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  height: 3px;
+  width: 100%;
+  border-radius: 3px 3px 0 0;
+  background: var(--accent);
+}
+.market-tabs span {
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 8px;
+  min-width: 19px;
+  padding: 1px 5px;
+  background: color-mix(in srgb, var(--sub) 11%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.market-tabs button:hover,
+.plugin-more:hover {
+  background: transparent;
+  color: var(--accent);
+}
+.market-search {
+  flex: 0 1 224px;
+  min-width: 120px;
+  font-size: 13px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 9px;
+  padding: 0 7px 0 11px;
+  color: var(--sub);
+}
+.market-search:focus-within {
+  border-color: var(--accent);
+}
+.market-search input {
+  outline: 0;
+  padding: 7px 8px;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+}
+.plugin-clear {
+  width: 25px;
+  height: 25px;
+}
+.plugin-clear:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.market-search svg,
+.plugin-meta svg,
+.plugin-action svg {
+  width: 15px;
+  height: 15px;
+}
+.market-categories {
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 13px 0;
+}
+.market-categories button {
+  border-radius: 7px;
+  padding: 4px 13px;
+  font-size: 13px;
+}
+.market-categories button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.market-categories button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.market-grid {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.plugin-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  padding: 15px 17px 9px;
+  box-shadow: 0 2px 4px #21335704;
+}
+.plugin-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  box-shadow: 0 4px 14px #21335709;
+}
+.plugin-top,
+.plugin-id {
+  gap: 12px;
+}
+.plugin-caption,
+.plugin-id > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plugin-caption {
+  flex: 1;
+}
+.plugin-caption h3,
+.plugin-id h3 {
+  margin: 0 0 2px;
+  font-size: 16px;
+}
+.plugin-caption h3,
+.plugin-caption small {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.plugin-caption small,
+.plugin-meta {
+  color: var(--sub);
+  font-size: 12px;
+}
+.plugin-icon {
+  --art-a: #8595b1;
+  --art-b: #465c81;
+  background: linear-gradient(145deg, var(--art-a), var(--art-b));
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  color: white;
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  flex: none;
+  box-shadow:
+    inset 0 1px 1px #ffffff40,
+    inset 0 -1px 1px #182a4c12;
+}
+.plugin-icon::after {
+  content: "";
+  position: absolute;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #ffffff16;
+  bottom: 21px;
+  right: 9px;
+}
+.plugin-icon svg {
+  width: 26px;
+  height: 26px;
+  z-index: 1;
+}
+.plugin-icon[data-art="hub.clock"] {
+  --art-a: #588dfc;
+  --art-b: #2553c8;
+}
+.plugin-icon[data-art="hub.color"] {
+  --art-a: #bc83fb;
+  --art-b: #7b47ce;
+}
+.plugin-icon[data-art="hub.focus"] {
+  --art-a: #ff8370;
+  --art-b: #de4854;
+}
+.plugin-icon[data-art="hub.note"] {
+  --art-a: #ffc14b;
+  --art-b: #df860c;
+}
+.plugin-icon[data-art="hub.progress"] {
+  --art-a: #30c3a7;
+  --art-b: #108474;
+}
+.plugin-icon[data-art="hub.text"] {
+  --art-a: #5ca9e0;
+  --art-b: #2475af;
+}
+.plugin-controls {
+  gap: 6px;
+}
+.plugin-action {
+  flex: none;
+  font-size: 13px;
+  padding: 6px 12px;
+  gap: 6px;
+  line-height: 18px;
+}
+.plugin-action.get {
+  color: var(--accent);
+  background: var(--soft);
+  border-color: transparent;
+}
+.plugin-action.get:hover {
+  border-color: var(--accent);
+}
+.plugin-card > p {
+  margin: 10px 0 5px;
+  line-height: 18px;
+  height: 36px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.plugin-meta {
+  justify-content: space-between;
+  margin-top: auto;
+}
+.plugin-meta span {
+  gap: 5px;
+}
+.plugin-meta .plugin-live {
+  color: var(--accent);
+}
+.plugin-live i {
+  width: 7px;
+  height: 7px;
+  background: #1cb78c;
+  border-radius: 50%;
+}
+.plugin-more {
+  gap: 1px;
+  padding: 4px 0 4px 8px;
+}
+.plugin-more svg {
+  margin-right: -3px;
+}
+.plugin-dialog {
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: 0 16px 70px #0c142d38;
+  width: min(450px, calc(100vw - 40px));
+  max-height: calc(100vh - 50px);
+  padding: 0;
+  margin: auto;
+  overflow: auto;
+}
+.plugin-dialog::backdrop {
+  background: #0c162f55;
+}
+.plugin-dialog-inner {
+  padding: 21px 24px 24px;
+  overflow-wrap: anywhere;
+}
+.plugin-dialog h2 {
+  font-size: 18px;
+  font-weight: 650;
+}
+.plugin-dialog .row:first-child {
+  margin-bottom: 18px;
+}
+.plugin-dialog .plugin-description {
+  color: var(--ink);
+  margin: 16px 0;
+}
+.plugin-dialog dl {
+  background: var(--bg);
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  gap: 8px;
+  border-radius: 10px;
+  padding: 14px;
+  margin-bottom: 14px;
+  font-size: 13px;
+}
+.plugin-dialog dt,
+.plugin-dialog details {
+  color: var(--sub);
+}
+.plugin-dialog summary {
+  cursor: pointer;
+  font-size: 12px;
+}
+.plugin-dialog code {
+  font-size: 11px;
+  user-select: all;
+}
+.plugin-dialog details {
+  margin-bottom: 14px;
+}
+.plugin-ops {
+  gap: 9px;
+  justify-content: flex-end;
+  margin-top: 20px;
+}
+.plugin-ops button {
+  font-size: 14px;
+  padding: 8px 14px;
+}
+.plugin-ops .danger:first-child {
+  margin-right: auto;
+}
+.plugin-pick {
+  width: 100%;
+  justify-content: start;
+  text-align: left;
+  padding: 14px 15px;
+  margin: 12px 0;
+  border-radius: 11px;
+  gap: 12px;
+}
+.plugin-pick:hover {
+  border-color: var(--accent);
+}
+.plugin-pick svg:first-child {
+  color: var(--accent);
+  width: 23px;
+  height: 23px;
+}
+.plugin-pick small {
+  display: block;
+  font-size: 12px;
+  margin-top: 2px;
+}
+.plugin-pick svg:last-child {
+  margin-left: auto;
+  color: var(--sub);
+}
+.plugin-error,
+.plugin-notice {
+  font-size: 13px;
+  padding: 11px 13px;
+  border-radius: 9px;
+  margin: 8px 0;
+  background: color-mix(in srgb, #f9b434 14%, var(--card));
+  overflow-wrap: anywhere;
+}
+.plugin-error {
+  background: color-mix(in srgb, #e63948 12%, var(--card));
+}
+.plugin-error span {
+  flex: 1;
+  min-width: 0;
+}
+.market-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 55px 20px;
+  margin-top: 18px;
+}
+.market-empty > svg {
+  color: var(--sub);
+  width: 36px;
+  height: 36px;
+  margin-bottom: 6px;
+}
+.market-empty h3 {
+  margin: 0;
+}
+@container market (min-width: 975px) {
+  .market-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container market (max-width: 670px) {
+  .plugin-top {
+    gap: 9px;
+  }
+  .plugin-card {
+    padding: 14px 13px 9px;
+  }
+  .plugin-icon {
+    width: 39px;
+    height: 39px;
+    border-radius: 11px;
+  }
+  .plugin-icon svg {
+    width: 23px;
+    height: 23px;
+  }
+  .plugin-caption h3 {
+    font-size: 14px;
+  }
+  .plugin-controls button {
+    padding: 5px 9px;
+  }
+  .plugin-controls button svg {
+    display: none;
+  }
+  .market-tabs {
+    gap: 16px;
+  }
+}
+@container market (max-width: 505px) {
+  .market-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .market-bar {
+    flex-wrap: wrap;
+    padding-bottom: 12px;
+  }
+  .market-search {
+    flex-basis: 100%;
+  }
+}

@@ -45,9 +45,26 @@ try {
     $allowed = @(
         'DesktopHub.exe', 'portable.flag', 'README.md', 'THIRD_PARTY_NOTICES.txt',
         'config/default.json', 'docs/USER_GUIDE.md', 'docs/KNOWN_ISSUES.md',
-        'docs/TEST_REPORT.md', 'ARCHITECTURE.md', 'BUILD.md'
+        'docs/TEST_REPORT.md', 'docs/PLUGINS.md', 'examples/weekday.dhplugin', 'ARCHITECTURE.md', 'BUILD.md'
     )
     if (Compare-Object -CaseSensitive $allowed $zip.Entries.FullName) { throw 'Unexpected portable ZIP contents' }
+    $example = $zip.GetEntry('examples/weekday.dhplugin')
+    if ($example.Length -gt 1MB) { throw 'Example plugin exceeds the import limit' }
+    $plugin = [IO.Compression.ZipArchive]::new($example.Open(), [IO.Compression.ZipArchiveMode]::Read)
+    try {
+        if (Compare-Object -CaseSensitive @('manifest.json', 'index.html') $plugin.Entries.FullName) {
+            throw 'Unexpected files in the example plugin'
+        }
+        foreach ($part in $plugin.Entries) {
+            $stream = $part.Open()
+            try {
+                $source = Join-Path $PSScriptRoot ("../examples/weekday/" + $part.FullName)
+                if ((Get-FileHash -Algorithm SHA256 -InputStream $stream).Hash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash) {
+                    throw "Packaged plugin does not match its source: $($part.FullName)"
+                }
+            } finally { $stream.Dispose() }
+        }
+    } finally { $plugin.Dispose() }
     foreach ($entry in $zip.Entries) {
         if ($entry.Length -eq 0) { throw "Empty file in portable ZIP: $($entry.FullName)" }
         if (-not $hashes.ContainsKey($entry.FullName)) { continue }

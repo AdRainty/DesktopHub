@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "example.weekday",
+  "name": "星期卡片",
+  "version": "1.0.0",
+  "author": "本地示例",
+  "description": "查看今天是今年的第几天。点击日期切换到本周视图。",
+  "category": "时间",
+  "width": 304,
+  "height": 184
+}

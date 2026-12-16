@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "hub.focus",
+  "name": "专注计时",
+  "version": "1.0.0",
+  "author": "Desktop Hub",
+  "description": "一键开始 25 分钟专注或 5 分钟休息，支持暂停与继续。",
+  "category": "效率",
+  "width": 320,
+  "height": 219
+}

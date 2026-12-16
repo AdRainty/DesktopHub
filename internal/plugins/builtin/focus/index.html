@@ -1,0 +1,99 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  body {
+    display: grid;
+    align-content: center;
+    text-align: center;
+    gap: 10px;
+  }
+  section {
+    display: flex;
+    justify-content: center;
+    gap: 7px;
+  }
+  #time {
+    font:
+      600 48px/1.12 "Segoe UI Variable",
+      sans-serif;
+    letter-spacing: -1px;
+    font-variant-numeric: tabular-nums;
+  }
+  #mode button {
+    font-size: 12px;
+    padding: 4px 11px;
+  }
+  [aria-pressed="true"] {
+    background: #ffa58130;
+    color: #ffbea7;
+  }
+  #toggle {
+    background: #ffc1a2;
+    color: #442219;
+    min-width: 98px;
+  }
+</style>
+<body>
+  <section id="mode">
+    <button>专注 25 分钟</button><button>休息 5 分钟</button>
+  </section>
+  <div id="time"></div>
+  <section>
+    <button id="toggle"></button><button id="reset">重置</button>
+  </section>
+
+  <script>
+    const toggle = document.getElementById("toggle");
+    const modes = [...document.querySelectorAll("#mode button")];
+    let { minutes = 25, left = 1500, until = 0 } = hub.state;
+    function save() {
+      hub.save({ minutes, left, until });
+    }
+    function render() {
+      if (until) {
+        left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+        if (!left) {
+          until = 0;
+          save();
+        }
+      }
+      modes.forEach((b, i) =>
+        b.setAttribute("aria-pressed", minutes === [25, 5][i]),
+      );
+      document.getElementById("time").textContent = left
+        ? [Math.floor(left / 60), left % 60]
+            .map((n) => String(n).padStart(2, "0"))
+            .join(":")
+        : "时间到";
+      toggle.textContent = until
+        ? "暂停"
+        : left && left < minutes * 60
+          ? "继续"
+          : "开始";
+    }
+    function reset() {
+      until = 0;
+      left = minutes * 60;
+      render();
+      save();
+    }
+    toggle.onclick = () => {
+      if (!left) left = minutes * 60;
+      until = until ? 0 : Date.now() + left * 1000;
+      render();
+      save();
+    };
+    modes.forEach(
+      (button, i) =>
+        (button.onclick = () => {
+          minutes = [25, 5][i];
+          reset();
+        }),
+    );
+    document.getElementById("reset").onclick = reset;
+    render();
+    setInterval(() => {
+      if (until) render();
+    }, 500);
+  </script>
+</body>

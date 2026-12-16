@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "hub.progress",
+  "name": "时光进度",
+  "version": "1.0.0",
+  "author": "Desktop Hub",
+  "description": "用三条进度线查看今天、本月和今年已经走过的比例。",
+  "category": "时间",
+  "width": 324,
+  "height": 215
+}

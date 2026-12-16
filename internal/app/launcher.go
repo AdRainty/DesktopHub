@@ -313,7 +313,7 @@ func (h *Hub) execute(v search.Item, mode string) error {
 			h.action("power")
 		case "file", "bookmark":
 			h.shell.Do(func() { h.quick.window.Show(v.Target + " ") })
-		case "settings", "shortcuts", "home", "logs":
+		case "settings", "shortcuts", "home", "logs", "plugins":
 			h.action(v.Target)
 		default:
 			if !strings.HasPrefix(v.Target, "shutdown ") {

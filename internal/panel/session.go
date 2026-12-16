@@ -128,6 +128,7 @@ func (o *Owner) Show(page string) error {
 func encode(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 func (o *Owner) Refresh()          { o.signal("refresh") }
 func (o *Owner) IconsChanged()     { o.signal("icons") }
+func (o *Owner) PluginsChanged()   { o.signal("plugins") }
 func (o *Owner) signal(name string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()

@@ -45,8 +45,8 @@ func (c *Client) Start(ctx context.Context) {
 			if !ready {
 				return
 			}
-			if m.Name == "icons" {
-				runtime.EventsEmit(ctx, "icons")
+			if m.Name == "icons" || m.Name == "plugins" {
+				runtime.EventsEmit(ctx, m.Name)
 				return
 			}
 			if m.Name == "page" {
@@ -61,7 +61,7 @@ func (c *Client) Start(ctx context.Context) {
 }
 func (c *Client) Ready() string { c.mu.Lock(); defer c.mu.Unlock(); c.ready = true; return c.page }
 func (c *Client) Call(name string, args []any) (any, error) {
-	if name == "Transfer" || name == "Pick" || name == "Ready" {
+	if name == "Transfer" || name == "Pick" || name == "Ready" || name == "InspectPlugin" || name == "PickPlugin" {
 		return nil, errors.New("需使用原生对话框")
 	}
 	if name == "CaptureAction" && len(args) == 1 && (args[0] == "snip" || args[0] == "record") {
@@ -112,6 +112,23 @@ func (c *Client) Pick(folder bool) (string, error) {
 		return runtime.OpenDirectoryDialog(c.ctx, options)
 	}
 	return runtime.OpenFileDialog(c.ctx, options)
+}
+
+// The panel gets package metadata only. File selection stays native and
+// plugin scripts never share the settings window's document or this API.
+var choosePlugin = func(ctx context.Context, folder bool) (string, error) {
+	if folder {
+		return runtime.OpenDirectoryDialog(ctx, runtime.OpenDialogOptions{Title: "选择包含 manifest.json 和 index.html 的文件夹"})
+	}
+	return runtime.OpenFileDialog(ctx, runtime.OpenDialogOptions{Title: "选择本地插件包", Filters: []runtime.FileFilter{{DisplayName: "Desktop Hub 插件包", Pattern: "*.dhplugin;*.zip"}}})
+}
+
+func (c *Client) PickPlugin(folder bool) (any, error) {
+	path, err := choosePlugin(c.ctx, folder)
+	if err != nil || path == "" {
+		return nil, err
+	}
+	return c.send("InspectPlugin", []any{path})
 }
 func (c *Client) Transfer(kind string) error {
 	filters := []runtime.FileFilter{{DisplayName: "Desktop Hub JSON", Pattern: "*.json"}}

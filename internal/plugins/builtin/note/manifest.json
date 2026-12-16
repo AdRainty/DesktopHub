@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "hub.note",
+  "name": "随手便签",
+  "version": "1.0.0",
+  "author": "Desktop Hub",
+  "description": "在桌面记下灵感和临时信息，内容自动保存在本机。",
+  "category": "记录",
+  "width": 320,
+  "height": 248
+}

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; frame-src about:; base-uri 'none'; form-action 'none'">
+<style>
+  * {box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;color:white;font:13px/1.5 "Segoe UI","Microsoft YaHei UI",sans-serif}
+  body {display:flex;flex-direction:column;border:1px solid #ffffff38;background:rgba(20,31,50,var(--opacity,.86));border-radius:17px;overflow:hidden}
+  header{display:flex;align-items:center;gap:8px;flex:none;height:38px;padding:7px 9px 2px 13px;user-select:none}
+  #drag{cursor:move;display:flex;align-items:center;gap:8px;flex:1;min-width:0;height:100%}
+  #drag:before{content:"";width:8px;height:14px;flex:none;background:radial-gradient(circle,#ffffff88 1px,transparent 1.3px) 0 0/4px 5px}
+  #title{font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  #opacity{width:58px;accent-color:#bcd8ff;height:14px;opacity:.5;cursor:pointer}
+  #opacity:hover,#opacity:focus{opacity:1}
+  button{color:#ccd9ec;background:transparent;border:0;line-height:24px;width:25px;border-radius:6px;cursor:pointer;font-size:19px}
+  button:hover{color:white;background:#ffffff2e}
+  iframe{border:0;min-height:0;width:100%;flex:auto;color-scheme:normal}
+  #issue{display:none;position:absolute;left:8px;right:8px;bottom:8px;text-align:center;font-size:12px;background:#802631;padding:5px;border-radius:6px}
+</style>
+<header>
+  <div id="drag" title="按住拖动"><span id="title"></span></div>
+  <input id="opacity" type="range" aria-label="背景不透明度" min="20" max="100" step="1">
+  <button id="close" aria-label="停用" title="关闭并停用">×</button>
+</header>
+<iframe id="content" title="插件内容" sandbox="allow-scripts" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; fullscreen 'none'"></iframe>
+<div id="issue" role="alert">插件脚本出错</div>
+<template id="base">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
+  <style>
+    *{box-sizing:border-box}
+    html{height:100%;color-scheme:normal}
+    body{margin:0;height:100%;font:14px/1.5 "Segoe UI Variable Text","Microsoft YaHei UI",sans-serif;color:white;padding:8px 18px 16px}
+    button,textarea,input,select{font:inherit;color:white;background:#ffffff14;border:1px solid #ffffff30;border-radius:9px;padding:6px 10px;min-width:0;outline-offset:1px}
+    button,input[type=range]{cursor:pointer}
+    button{border:0}
+    button:hover{background:#ffffff2e}
+    textarea::placeholder,input::placeholder{color:#ccd4e3}
+    ::-webkit-scrollbar{width:5px}
+    ::-webkit-scrollbar-thumb{background:#ffffff40;border-radius:8px}
+  </style>
+</template>
+<script>
+(()=>{
+  "use strict";
+  const boot=__DESKTOP_HUB_PLUGIN__;
+  const send=message=>window.chrome.webview.postMessage(JSON.stringify(message));
+  const frame=document.getElementById('content');
+  const opacity=document.getElementById('opacity');
+  const update=()=>{
+    document.body.style.setProperty('--opacity',String(+opacity.value/100));
+    opacity.title='背景不透明度 '+opacity.value+'%';
+  };
+  document.getElementById('title').textContent=boot.Name;
+  opacity.value=boot.Placement.Opacity||86;
+  update();
+  opacity.oninput=update;
+  opacity.onchange=()=>send({type:'opacity',value:+opacity.value});
+  document.getElementById('drag').onmousedown=e=>{if(e.button===0){e.preventDefault();send({type:'drag'})}};
+  document.getElementById('close').onclick=()=>send({type:'close'});
+  let ready=false,reported=false;
+  window.addEventListener('message',event=>{
+    if (event.source!==frame.contentWindow || event.origin!=='null') return;
+    const data=event.data;
+    if(data?.type==='ready'&&!ready){ready=true;send({type:'ready'})}
+    if(data?.type==='error'&&!reported){
+      reported=true;document.querySelector('#issue').style.display='block';
+      send({type:'error'});
+    }
+    if (data?.type==='save' && typeof data.value==='string' && data.value.length<=32768) {
+      try{send({type:'state',state:JSON.parse(data.value)})}catch{}
+    }
+  });
+  // Keep the SDK in the opaque sandbox. Only JSON data crosses the frame
+  // boundary. The plugin page is never interpolated in the parent's markup.
+  function installSDK(state) {
+    function send(type,value){parent.postMessage({type,value},'*')}
+    window.addEventListener('error',()=>send('error'));
+    window.addEventListener('unhandledrejection',()=>send('error'));
+    window.addEventListener('DOMContentLoaded',()=>send('ready'),{once:true});
+    window.addEventListener('click',e=>{
+      if(e.target.closest?.('a, input[type=file]'))e.preventDefault();
+    },true);
+    const hub={state,save(value){
+      const json=JSON.stringify(value);
+      if(!json || new TextEncoder().encode(json).length>32768) throw new Error('插件数据超过 32 KiB');
+      send('save',json);
+    }};
+    Object.defineProperty(window,'hub',{value:Object.freeze(hub)});
+  }
+  const state=JSON.stringify(boot.State).replace(/</g,'\\u003c');
+  const base=document.getElementById('base').innerHTML;
+  frame.srcdoc='<!doctype html><meta charset="utf-8">'+base+
+    '<script>('+installSDK.toString()+')('+state+')<\/script>'+boot.Page;
+})();
+</script>
+</html>

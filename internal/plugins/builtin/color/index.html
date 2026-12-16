@@ -1,0 +1,92 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  #sample {
+    height: 47px;
+    border-radius: 10px;
+    margin-bottom: 10px;
+    border: 1px solid #ffffff30;
+  }
+  label {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    height: 26px;
+  }
+  input[type="range"] {
+    flex: 1;
+    padding: 0;
+    accent-color: #98dcff;
+  }
+  output {
+    width: 28px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  section {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 8px;
+  }
+  #hex {
+    width: 86px;
+    font:
+      14px Consolas,
+      monospace;
+  }
+  #rgb {
+    font:
+      14px Consolas,
+      monospace;
+    user-select: all;
+  }
+</style>
+<body>
+  <div id="sample"></div>
+  <div id="mix"></div>
+  <section>
+    <input id="hex" aria-label="HEX 色值" maxlength="7" /><span id="rgb"></span>
+  </section>
+
+  <script>
+    const hex = document.getElementById("hex");
+    const sliders = [..."RGB"].map((key, i) => {
+      const label = document.createElement("label");
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.max = 255;
+      slider.value = hub.state.rgb?.[i] ?? [74, 157, 245][i];
+      label.append(key, slider, document.createElement("output"));
+      document.getElementById("mix").append(label);
+      slider.oninput = () => render(false);
+      slider.onchange = () => render(true);
+      return slider;
+    });
+    function render(save) {
+      const rgb = sliders.map((s) => Number(s.value));
+      sliders.forEach((s) => (s.nextSibling.textContent = s.value));
+      hex.value =
+        "#" +
+        rgb
+          .map((n) => n.toString(16).padStart(2, "0"))
+          .join("")
+          .toUpperCase();
+      document.getElementById("rgb").textContent =
+        "rgb(" + rgb.join(", ") + ")";
+      document.getElementById("sample").style.backgroundColor = hex.value;
+      if (save) hub.save({ rgb });
+    }
+    hex.oninput = () => {
+      const value = hex.value.replace(/^#/, "");
+      if (/^[\da-f]{6}$/i.test(value)) {
+        sliders.forEach(
+          (s, i) => (s.value = parseInt(value.slice(i * 2, i * 2 + 2), 16)),
+        );
+        render(true);
+      }
+    };
+    hex.onblur = () => render(false);
+    render(false);
+  </script>
+</body>

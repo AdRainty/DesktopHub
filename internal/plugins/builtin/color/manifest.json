@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "hub.color",
+  "name": "色值转换",
+  "version": "1.0.0",
+  "author": "Desktop Hub",
+  "description": "拖动滑块预览颜色，双向转换 HEX 和 RGB 色值。",
+  "category": "工具",
+  "width": 312,
+  "height": 245
+}

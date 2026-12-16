@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  body {
+    display: grid;
+    place-content: center;
+    text-align: center;
+  }
+  #face {
+    font:
+      600 48px/1.1 "Segoe UI Variable",
+      sans-serif;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -2px;
+    background: none;
+    padding: 0;
+    color: white;
+  }
+  #face small {
+    font-size: 14px;
+    letter-spacing: 0;
+    color: #98dcff;
+  }
+  #date {
+    margin-top: 10px;
+    color: #c1def9;
+  }
+</style>
+<body>
+  <button id="face" title="切换 12 / 24 小时制"></button>
+  <div id="date"></div>
+
+  <script>
+    const face = document.getElementById("face");
+    let twelve = !!hub.state.twelve;
+    function tick() {
+      const now = new Date();
+      const h = now.getHours();
+      const t = [twelve ? h % 12 || 12 : h, now.getMinutes(), now.getSeconds()];
+      face.textContent = t.map((n) => String(n).padStart(2, "0")).join(":");
+      if (twelve) {
+        const unit = document.createElement("small");
+        unit.textContent = h >= 12 ? " PM" : " AM";
+        face.append(unit);
+      }
+      document.getElementById("date").textContent = now.toLocaleDateString(
+        "zh-CN",
+        { month: "long", day: "numeric", weekday: "long" },
+      );
+    }
+    face.onclick = () => {
+      twelve = !twelve;
+      hub.save({ twelve });
+      tick();
+    };
+    tick();
+    setInterval(tick, 1000);
+  </script>
+</body>

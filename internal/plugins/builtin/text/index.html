@@ -1,0 +1,59 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  textarea {
+    flex: 1;
+    resize: none;
+  }
+  section {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    justify-content: space-between;
+    font-size: 12px;
+    color: #bfd0ea;
+  }
+  b {
+    display: block;
+    color: white;
+    font-size: 19px;
+  }
+</style>
+<body>
+  <textarea
+    maxlength="30000"
+    aria-label="待统计文字"
+    placeholder="输入或粘贴一段文字…"
+  ></textarea>
+  <section>
+    <span><b></b>字符</span><span><b></b>汉字</span><span><b></b>非空行</span
+    ><button>清空</button>
+  </section>
+
+  <script>
+    const text = document.querySelector("textarea");
+    function count() {
+      const s = text.value;
+      const counts = [
+        [...s].length,
+        (s.match(/\p{Script=Han}/gu) || []).length,
+        s.split("\n").filter((line) => line.trim()).length,
+      ];
+      document
+        .querySelectorAll("b")
+        .forEach((b, i) => (b.textContent = counts[i]));
+    }
+    text.oninput = count;
+    document.querySelector("button").onclick = () => {
+      text.value = "";
+      count();
+      text.focus();
+    };
+    count();
+  </script>
+</body>

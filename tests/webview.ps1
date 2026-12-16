@@ -7,8 +7,10 @@ New-Item -ItemType Directory -Path $dir | Out-Null
 $exe=Join-Path $dir "DesktopHub.exe"
 go build -trimpath -tags "desktop,production,wv2runtime.error,e2e" -ldflags "-s -w -H windowsgui" -o $exe .
 if ($LASTEXITCODE) {throw "e2e build failed"}
-$process=Start-Process -FilePath $exe -ArgumentList "--smoke=35s" -PassThru
-if (!$process.WaitForExit(43000)) { throw "UI timeout" }
+Copy-Item -LiteralPath "$PWD\examples\weekday" -Destination "$dir\weekday" -Recurse
+[IO.Compression.ZipFile]::CreateFromDirectory("$dir\weekday","$dir\weekday.dhplugin")
+$process=Start-Process -FilePath $exe -ArgumentList "--smoke=75s" -WindowStyle Hidden -PassThru
+if (!$process.WaitForExit(85000)) { throw "UI timeout" }
 $log = Get-Content "$dir\simulation\ui.log" -Encoding UTF8
 $log | Select-Object -Last 17
 Write-Output $dir

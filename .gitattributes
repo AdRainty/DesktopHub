@@ -1,0 +1,3 @@
+# Plugin content hashes must agree between Windows checkouts and source ZIPs.
+internal/plugins/builtin/** text eol=lf
+examples/weekday/** text eol=lf

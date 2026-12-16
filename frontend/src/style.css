@@ -546,6 +546,19 @@ code {
 .capture-save .link {
   padding-left: 0;
 }
+@media (max-height: 650px) {
+  aside {
+    padding-block: 15px;
+    gap: 3px;
+  }
+  .brand {
+    margin-bottom: 12px;
+  }
+  aside button,
+  footer {
+    padding-block: 8px;
+  }
+}
 .capture-tips {
   gap: 10px 18px;
 }

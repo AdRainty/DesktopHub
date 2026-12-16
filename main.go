@@ -26,6 +26,12 @@ var assets embed.FS
 var testReady func(context.Context, string, string)
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--plugin-host" {
+		if platform.RunPluginHost() != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if e := run(); e != nil {
 		platform.Alert(e.Error())
 	}
@@ -42,7 +48,7 @@ func run() error {
 		return json.NewEncoder(os.Stdout).Encode(platform.Discover(context.Background()))
 	}
 	if testReady != nil {
-		*smoke = 35 * time.Second
+		*smoke = 75 * time.Second
 	}
 	if *smoke > 0 {
 		*dry = true

@@ -29,6 +29,8 @@ func (h *Hub) dispatch(method string, args []json.RawMessage) (any, error) {
 		return api.State(), nil
 	case "History":
 		return api.History(), nil
+	case "Plugins", "InspectPlugin", "PluginAction":
+		return h.pluginRequest(method, args)
 	case "Shortcuts":
 		return api.Shortcuts(), nil
 	case "ShortcutIcons":

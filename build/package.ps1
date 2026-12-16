@@ -26,6 +26,14 @@ foreach ($module in @("react","react-dom","scheduler","lucide-react","tailwindcs
 [IO.File]::WriteAllText("$target\THIRD_PARTY_NOTICES.txt",$notices.ToString())
 [IO.File]::WriteAllText("$target\portable-marker","Desktop Hub portable")
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+$example = Join-Path $target ([guid]::NewGuid().ToString('N') + ".dhplugin")
+$package = [IO.Compression.ZipFile]::Open($example, 'Create')
+try {
+ foreach ($file in @("manifest.json", "index.html")) {
+  [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($package, (Join-Path $PWD "examples/weekday/$file"), $file)
+ }
+} finally { $package.Dispose() }
+Move-Item -LiteralPath $example -Destination "$target\weekday.dhplugin" -Force
 $version = (Get-Item -LiteralPath "$target\DesktopHub.exe").VersionInfo.ProductVersion
 if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw "Invalid EXE product version: $version" }
 $name="DesktopHub-$version-windows-amd64-portable.zip"
@@ -39,6 +47,8 @@ try {
  "THIRD_PARTY_NOTICES.txt"="out/THIRD_PARTY_NOTICES.txt"
  "config/default.json"="config/default.json"
  "docs/USER_GUIDE.md"="docs/USER_GUIDE.md"
+ "docs/PLUGINS.md"="docs/PLUGINS.md"
+ "examples/weekday.dhplugin"="out/weekday.dhplugin"
  "docs/KNOWN_ISSUES.md"="docs/KNOWN_ISSUES.md"
  "docs/TEST_REPORT.md"="docs/TEST_REPORT.md"
  "ARCHITECTURE.md"="ARCHITECTURE.md"

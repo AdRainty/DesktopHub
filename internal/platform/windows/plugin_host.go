@@ -1,0 +1,368 @@
+package platform
+
+import (
+	"desktophub/internal/plugins"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
+	"syscall"
+	"unsafe"
+
+	"github.com/go-ole/go-ole"
+	"github.com/lxn/win"
+	"github.com/wailsapp/go-webview2/pkg/edge"
+)
+
+//go:embed plugin_host.html
+var pluginShell string
+
+const (
+	pluginShow          = win.WM_APP + 28
+	pluginDrag          = win.WM_APP + 29
+	noRedirectionBitmap = 0x00200000
+)
+
+type pluginWindow struct {
+	h       win.HWND
+	web     *edge.Chromium
+	boot    plugins.Boot
+	out     *json.Encoder
+	ready   bool
+	failed  bool
+	pending json.RawMessage
+}
+
+// Each plugin has its own process and STA. This entry point never constructs
+// a Wails application, connects to either SQLite database or registers hotkeys.
+func RunPluginHost() error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	dec := json.NewDecoder(os.Stdin)
+	p := &pluginWindow{out: json.NewEncoder(os.Stdout)}
+	// The pipe is JSON, not markup. Preserve the UTF-8 storage quota even
+	// when the state contains many angle brackets or ampersands.
+	p.out.SetEscapeHTML(false)
+	if err := dec.Decode(&p.boot); err != nil {
+		return err
+	}
+	if err := initSTA(); err != nil {
+		return err
+	}
+	defer ole.CoUninitialize()
+
+	class := str("DesktopHubPlugin." + p.boot.ID)
+	inst := win.GetModuleHandle(nil)
+	wc := win.WNDCLASSEX{HInstance: inst, LpszClassName: class, HCursor: systemCursor(win.IDC_ARROW), LpfnWndProc: syscall.NewCallback(p.proc)}
+	wc.CbSize = uint32(unsafe.Sizeof(wc))
+	if win.RegisterClassEx(&wc) == 0 {
+		return errors.New("插件窗口注册失败")
+	}
+	defer unregister(class, inst)
+	p.h = win.CreateWindowEx(win.WS_EX_TOOLWINDOW|noRedirectionBitmap, class, str("Desktop Hub · "+p.boot.Name), win.WS_POPUP|win.WS_CLIPCHILDREN, 0, 0, 320, 200, 0, 0, inst, nil)
+	if p.h == 0 {
+		return errors.New("插件窗口创建失败")
+	}
+	defer func() {
+		if p.h != 0 {
+			win.DestroyWindow(p.h)
+		}
+	}()
+	p.position()
+	p.boot.Occupied = nil
+	if err := p.load(); err != nil {
+		return err
+	}
+	defer p.web.ShuttingDown()
+	h := p.h
+	go func() {
+		var action string
+		for dec.Decode(&action) == nil {
+			if action == "show" {
+				win.PostMessage(h, pluginShow, 0, 0)
+			}
+		}
+		win.PostMessage(h, win.WM_CLOSE, 0, 0)
+	}()
+	var msg win.MSG
+	var pin runtime.Pinner
+	pin.Pin(&msg)
+	defer pin.Unpin()
+	for win.GetMessage(&msg, 0, 0, 0) > 0 {
+		win.TranslateMessage(&msg)
+		win.DispatchMessage(&msg)
+	}
+	if !p.ready || p.failed {
+		return errors.New("插件窗口未正常运行")
+	}
+	return nil
+}
+
+func (p *pluginWindow) load() error {
+	c := edge.NewChromium()
+	c.DataPath = p.boot.Profile
+	c.SetErrorCallback(func(error) { os.Exit(1) })
+	c.SetGlobalPermission(edge.CoreWebView2PermissionStateDeny)
+	c.ProcessFailedCallback = func(_ *edge.ICoreWebView2, _ *edge.ICoreWebView2ProcessFailedEventArgs) {
+		p.failed = true
+		win.PostMessage(p.h, win.WM_CLOSE, 0, 0)
+	}
+	c.MessageCallback = func(raw string, _ *edge.ICoreWebView2, args *edge.ICoreWebView2WebMessageReceivedEventArgs) {
+		source, err := args.GetSource()
+		if err == nil && source == "about:blank" {
+			p.message(raw)
+		}
+	}
+	c.WebResourceRequestedCallback = func(_ *edge.ICoreWebView2WebResourceRequest, args *edge.ICoreWebView2WebResourceRequestedEventArgs) {
+		r, err := c.Environment().CreateWebResourceResponse(nil, 403, "Offline", "Content-Type: text/plain")
+		if err != nil {
+			os.Exit(1)
+		}
+		defer r.Release()
+		if args.PutResponse(r) != nil {
+			os.Exit(1)
+		}
+	}
+	if !c.Embed(uintptr(p.h)) {
+		return errors.New("无法加载插件视图")
+	}
+	c.AddWebResourceRequestedFilter("*", edge.COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)
+	s, err := c.GetSettings()
+	if err != nil {
+		return err
+	}
+	if err = errors.Join(s.PutAreHostObjectsAllowed(false), s.PutAreDefaultContextMenusEnabled(false), s.PutAreDevToolsEnabled(false), s.PutAreDefaultScriptDialogsEnabled(false), s.PutIsStatusBarEnabled(false), s.PutIsZoomControlEnabled(false)); err != nil {
+		return err
+	}
+	_ = c.PutIsGeneralAutofillEnabled(false)
+	_ = c.PutIsPasswordAutosaveEnabled(false)
+	_ = c.AllowExternalDrag(false)
+	c.SetBackgroundColour(0, 0, 0, 0)
+	if v3 := c.GetController().GetICoreWebView2Controller3(); v3 != nil {
+		_ = v3.PutShouldDetectMonitorScaleChanges(true)
+	}
+	p.web = c
+	c.Resize()
+	// Marshal escapes HTML delimiters and line separators. The iframe has an
+	// opaque origin, no host objects and no application bridge.
+	p.boot.Profile = ""
+	data, err := json.Marshal(p.boot)
+	if err != nil {
+		return err
+	}
+	c.NavigateToString(strings.Replace(pluginShell, "__DESKTOP_HUB_PLUGIN__", string(data), 1))
+	p.boot.Page = ""
+	p.boot.State = nil
+	return nil
+}
+
+func (p *pluginWindow) message(raw string) {
+	if len(raw) > plugins.MaxState+100 {
+		return
+	}
+	var msg struct {
+		Type  string
+		State json.RawMessage
+		Value int
+	}
+	if json.Unmarshal([]byte(raw), &msg) != nil {
+		return
+	}
+	switch msg.Type {
+	case "ready":
+		if !p.ready {
+			// Show without taking focus. The first ShowWindow may inherit a
+			// hidden startup mode from a background launch of the main app.
+			z := win.HWND(win.HWND_TOP)
+			if p.boot.Restore {
+				z = win.HWND_BOTTOM
+			}
+			if !win.SetWindowPos(p.h, z, 0, 0, 0, 0, win.SWP_SHOWWINDOW|win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_NOACTIVATE) || p.web.Show() != nil {
+				p.failed = true
+				win.PostMessage(p.h, win.WM_CLOSE, 0, 0)
+				return
+			}
+			p.web.Resize()
+			p.ready = true
+			p.savePlacement()
+			p.send(plugins.Event{Type: "ready"})
+		}
+	case "error":
+		if !p.failed {
+			p.send(plugins.Event{Type: "error"})
+		}
+	case "drag":
+		win.PostMessage(p.h, pluginDrag, 0, 0)
+	case "close":
+		win.PostMessage(p.h, win.WM_CLOSE, 0, 0)
+	case "opacity":
+		if msg.Value >= 20 && msg.Value <= 100 {
+			p.boot.Placement.Opacity = msg.Value
+			p.savePlacement()
+		}
+	case "state":
+		if len(msg.State) > 0 && len(msg.State) <= plugins.MaxState {
+			// Bound disk writes during typing. The last value is also flushed on close.
+			if p.pending == nil {
+				win.SetTimer(p.h, 1, 200, 0)
+			}
+			p.pending = msg.State
+		}
+	}
+}
+
+func (p *pluginWindow) send(e plugins.Event) {
+	if p.out.Encode(e) != nil {
+		win.PostMessage(p.h, win.WM_CLOSE, 0, 0)
+	}
+}
+func (p *pluginWindow) flush() {
+	if p.pending != nil {
+		win.KillTimer(p.h, 1)
+		p.send(plugins.Event{Type: "state", State: p.pending})
+		p.pending = nil
+	}
+}
+
+func (p *pluginWindow) position() {
+	v := &p.boot.Placement
+	if v.Opacity < 20 || v.Opacity > 100 {
+		v.Opacity = 86
+	}
+	pt := win.POINT{X: v.X, Y: v.Y}
+	if !v.Set {
+		win.GetCursorPos(&pt)
+	}
+	mon, _, _ := monitorFromPoint.Call(uintptr(uint32(pt.X))|uintptr(uint32(pt.Y))<<32, 2)
+	var mi win.MONITORINFO
+	mi.CbSize = uint32(unsafe.Sizeof(mi))
+	if !win.GetMonitorInfo(win.HMONITOR(mon), &mi) {
+		return
+	}
+	work := mi.RcWork
+	dpi := uint32(96)
+	if dpiForMonitor.Find() == nil {
+		var dy uint32
+		dpiForMonitor.Call(mon, 0, uintptr(unsafe.Pointer(&dpi)), uintptr(unsafe.Pointer(&dy)))
+	}
+	scale := func(n int) int32 { return int32(n * int(max(96, dpi)) / 96) }
+	w, h := min(scale(p.boot.Width), work.Right-work.Left), min(scale(p.boot.Height), work.Bottom-work.Top)
+	x, y := v.X, v.Y
+	if !v.Set {
+		var occupied []win.RECT
+		for _, other := range p.boot.Occupied {
+			if other.Set {
+				occupied = append(occupied, win.RECT{Left: other.X, Top: other.Y, Right: other.X + scale(other.Width), Bottom: other.Y + scale(other.Height)})
+			}
+		}
+		for _, other := range p.boot.Occupied {
+			if !other.Set {
+				occupied = append(occupied, freeWidgetRect(work, occupied, scale(other.Width), scale(other.Height), scale(16)))
+			}
+		}
+		r := freeWidgetRect(work, occupied, w, h, scale(16))
+		x, y = r.Left, r.Top
+	}
+	x = max(work.Left, min(work.Right-w, x))
+	y = max(work.Top, min(work.Bottom-h, y))
+	win.SetWindowPos(p.h, 0, x, y, w, h, win.SWP_NOZORDER|win.SWP_NOACTIVATE)
+}
+
+// Place new widgets from the upper right down, starting a column to the
+// left as necessary. Only cascade when the available space is exhausted.
+func freeWidgetRect(work win.RECT, occupied []win.RECT, w, h, gap int32) win.RECT {
+	xs := []int32{max(work.Left, work.Right-w-gap)}
+	ys := []int32{min(work.Bottom-h, work.Top+gap)}
+	for _, r := range occupied {
+		xs = append(xs, r.Left-w-gap)
+		ys = append(ys, r.Bottom+gap)
+	}
+	slices.Sort(xs)
+	slices.Reverse(xs)
+	slices.Sort(ys)
+	for _, x := range xs {
+		for _, y := range ys {
+			if x < work.Left || y < work.Top || x+w > work.Right || y+h > work.Bottom {
+				continue
+			}
+			if !slices.ContainsFunc(occupied, func(r win.RECT) bool {
+				return x < r.Right+gap && x+w+gap > r.Left && y < r.Bottom+gap && y+h+gap > r.Top
+			}) {
+				return win.RECT{Left: x, Top: y, Right: x + w, Bottom: y + h}
+			}
+		}
+	}
+	d := gap * int32(1+2*len(occupied))
+	x, y := max(work.Left, work.Right-w-d), min(work.Bottom-h, work.Top+d)
+	return win.RECT{Left: x, Top: y, Right: x + w, Bottom: y + h}
+}
+
+func (p *pluginWindow) savePlacement() {
+	var r win.RECT
+	if !p.ready || !win.GetWindowRect(p.h, &r) {
+		return
+	}
+	v := &p.boot.Placement
+	v.Set, v.X, v.Y = true, r.Left, r.Top
+	p.send(plugins.Event{Type: "placement", Placement: *v})
+}
+
+func (p *pluginWindow) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
+	switch msg {
+	case win.WM_ERASEBKGND:
+		return 1
+	case win.WM_SIZE:
+		if p.web != nil {
+			p.web.Resize()
+		}
+	case win.WM_MOVE:
+		if p.web != nil {
+			_ = p.web.NotifyParentWindowPositionChanged()
+		}
+	case win.WM_SETFOCUS:
+		if p.web != nil {
+			p.web.Focus()
+		}
+	case win.WM_EXITSIZEMOVE:
+		var r win.RECT
+		if win.GetWindowRect(h, &r) {
+			p.boot.Placement.X, p.boot.Placement.Y = r.Left, r.Top
+			p.position()
+			p.savePlacement()
+		}
+	case win.WM_DISPLAYCHANGE, win.WM_SETTINGCHANGE:
+		if p.ready {
+			p.position()
+			p.savePlacement()
+		}
+	case pluginShow:
+		p.position()
+		win.SetWindowPos(h, win.HWND_TOP, 0, 0, 0, 0, win.SWP_SHOWWINDOW|win.SWP_NOMOVE|win.SWP_NOSIZE)
+		win.SetForegroundWindow(h)
+	case pluginDrag:
+		if win.GetKeyState(win.VK_LBUTTON) < 0 {
+			win.ReleaseCapture()
+			win.SendMessage(h, win.WM_SYSCOMMAND, 0xf010+win.HTCAPTION, 0)
+		}
+	case win.WM_TIMER:
+		if w == 1 {
+			p.flush()
+			return 0
+		}
+	case win.WM_CLOSE:
+		p.flush()
+		if p.web != nil {
+			p.web.ShuttingDown()
+		}
+		win.DestroyWindow(h)
+		return 0
+	case win.WM_DESTROY:
+		p.h = 0
+		win.PostQuitMessage(0)
+		return 0
+	}
+	return win.DefWindowProc(h, msg, w, l)
+}

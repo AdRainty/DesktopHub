@@ -10,12 +10,14 @@ import {
   X,
   CheckCircle2,
   ScanLine,
+  Blocks,
 } from "lucide-react";
 import { api, host, type State, type Props, useTimeString } from "./api";
 import "./style.css";
 import { SchedulePage, PowerPage, Next } from "./Power";
 import { Index } from "./Index";
 import { Capture } from "./Capture";
+import { Plugins } from "./Plugins";
 import { Database } from "lucide-react";
 import { Shortcuts, Recents } from "./Quick";
 import { Timer, ShieldCheck, Command } from "lucide-react";
@@ -25,6 +27,7 @@ const pages = {
   schedule: ["定时关机", Timer, SchedulePage],
   power: ["会话保活", ShieldCheck, PowerPage],
   shortcuts: ["快捷启动", Command, Shortcuts],
+  plugins: ["插件市场", Blocks, Plugins],
   capture: ["截图与录屏", ScanLine, Capture],
   index: ["文件搜索", Database, Index],
   settings: ["通用设置", Settings2, Settings],
@@ -171,7 +174,7 @@ function Settings({ s, run }: Props) {
         </div>
         <p>
           设置与数据分开保存。数据备份含快捷项、路径、参数、网址、日期计划和使用记录。请妥善保管
-          JSON 明文文件。
+          JSON 明文文件。插件和插件数据单独保存在 plugins.db，不含在这份备份中。
         </p>
         <p>
           导入设置会暂停自动关机和保活。恢复数据会替换当前数据并撤销自动关机授权。
@@ -216,7 +219,10 @@ function App() {
     [page, nav] = useState<keyof typeof pages>("home"),
     [toast, tell] = useState("");
   const go = (id: string) => {
-    if (Object.hasOwn(pages, id)) nav(id as keyof typeof pages);
+    if (Object.hasOwn(pages, id)) {
+      tell("");
+      nav(id as keyof typeof pages);
+    }
   };
   const fail = (e: unknown) => tell("操作失败 · " + String(e));
   const refresh = () => api.State().then(set).catch(fail);
@@ -269,15 +275,17 @@ function App() {
         </footer>
       </aside>
       <main key={page}>
-        <header>
-          <h1>{title}</h1>
-          {page === "home" && (
-            <button onClick={() => go("schedule")}>
-              <Timer />
-              管理关机计划
-            </button>
-          )}
-        </header>
+        {page !== "plugins" && (
+          <header>
+            <h1>{title}</h1>
+            {page === "home" && (
+              <button onClick={() => go("schedule")}>
+                <Timer />
+                管理关机计划
+              </button>
+            )}
+          </header>
+        )}
         {s.quick.hotErr && (page === "home" || page === "shortcuts") && (
           <div className="warning row between">
             <span title={s.quick.hotErr}>
