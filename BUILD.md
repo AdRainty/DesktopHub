@@ -23,6 +23,25 @@
 
 构建前端前没有 `frontend/dist`，此时直接在根执行 `go build` 会缺少嵌入资源。请先运行构建脚本。本机 Go 工具链为 386，独立执行命令也需设置 GOARCH。
 
+## GitHub Actions 构建与发布
+
+[Windows release](https://github.com/AdRainty/DesktopHub/actions/workflows/release.yml) 在推送到 `main`、向 `main` 提交 PR 或手动选择分支运行时只构建和测试。Windows 任务使用只读权限，调用同一份 `build.ps1`，执行模块校验、Go 静态检查及 `tests/package.ps1`。通过后保留 14 天构建产物。
+
+正式发布使用 `v主版本.次版本.修订号` 标签。保持 `build/windows/app.rc` 的数字及字符串版本与 `app.manifest` 一致，ZIP 名称从 EXE 版本生成。以下命令适用于本地 `master`、GitLab `origin/master` 和 GitHub `github/main` 的双远端布局。每个正式版本使用新标签。
+
+```powershell
+git push origin HEAD:master
+git push github HEAD:main
+# 确认 main 构建通过，且 HEAD 仍是该提交
+.\build.ps1
+$tag = 'v' + (Get-Item .\out\DesktopHub.exe).VersionInfo.ProductVersion
+.\tests\package.ps1 -Tag $tag -Revision (git rev-parse HEAD)
+git tag -a $tag -m '填写本次版本的更新说明'
+git push github "refs/tags/$tag"
+```
+
+标签触发全新构建。标签、EXE 版本、源码提交、AMD64 架构、压缩包清单、内外文件及 SHA-256 通过检查后，独立发布任务才获得写权限。发布任务只接收已验证的构建产物，核对远端标签，将 EXE、便携 ZIP、第三方许可与校验清单上传至 GitHub Release，随后下载复验。发布说明取自标签注释。失败时可在 Actions 中重跑，或手动选择同一标签。已公开版本仅复核，不覆盖附件。
+
 ## 验收命令
 
 ```powershell
@@ -31,6 +50,7 @@ $env:CGO_ENABLED="0"
 go mod verify
 go test -count=1 ./...
 go vet ./...
+.\tests\package.ps1
 go test -run '^$' -bench BenchmarkSearch50K -benchtime=15x ./internal/search/nativeindex
 .\tests\webview.ps1
 .\tests\performance.ps1 -ClosePanel

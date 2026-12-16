@@ -1,8 +1,12 @@
 # Desktop Hub
 
+[下载 Windows x64 版](https://github.com/AdRainty/DesktopHub/releases/latest) · [GitHub Actions](https://github.com/AdRainty/DesktopHub/actions/workflows/release.yml)
+
 Windows 10/11 x64 云电脑上的个人效率工具。一个 EXE 提供托盘、定时关机、会话保活、全局快速访问、文件搜索、网址收藏、截图标注、贴图和区域录屏。中文界面支持浅色、深色和跟随系统。日常使用无需安装 Go、Node、数据库或第三方搜索软件。
 
 ## 开始使用
+
+首次使用建议下载发布页中以 `-windows-amd64-portable.zip` 结尾的便携包。单独下载 `DesktopHub.exe` 可使用标准模式。可用 PowerShell 的 `Get-FileHash` 对照同一版本的 `SHA256SUMS.txt` 校验下载文件。
 
 1. 解压便携包到有写入权限的本机目录，保留 `portable.flag`，运行 `DesktopHub.exe`。独立 EXE 不带标记时使用 `%APPDATA%\DesktopHub`。主面板需系统已有 WebView2。
 2. 试按 **Alt + Space**，或右击托盘图标选择「快速访问」。若热键冲突，进入「快捷启动」改用 Ctrl + Alt + Space 或其他组合。

@@ -1,0 +1,126 @@
+name: Windows release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    name: Build and verify Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 25
+    env:
+      GOARCH: amd64
+      CGO_ENABLED: '0'
+      GOFLAGS: -mod=readonly
+    outputs:
+      revision: ${{ steps.verify.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.x'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build frontend, run Go tests and package
+        shell: pwsh
+        run: |
+          windres --version
+          ./build.ps1
+      - name: Check modules
+        run: go mod verify
+      - name: Run Go vet
+        run: go vet ./...
+      - name: Verify version, commit, ZIP and hashes
+        id: verify
+        shell: pwsh
+        run: |
+          $revision = git rev-parse HEAD
+          if ($LASTEXITCODE) { throw 'Unable to resolve source commit' }
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { '' }
+          ./tests/package.ps1 -Tag $tag -Revision $revision
+          "revision=$revision" >> $env:GITHUB_OUTPUT
+          git diff --exit-code HEAD --
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: DesktopHub-windows-amd64
+          path: |
+            out/DesktopHub.exe
+            out/DesktopHub-*-windows-amd64-portable.zip
+            out/THIRD_PARTY_NOTICES.txt
+            out/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: DesktopHub-windows-amd64
+          path: release
+          digest-mismatch: error
+      - name: Publish verified assets and check the downloads
+        working-directory: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          REVISION: ${{ needs.build.outputs.revision }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          ref=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha')
+          if [[ "$ref" != "$REVISION" ]]; then
+            ref=$(gh api "repos/$GH_REPO/git/tags/$ref" --jq '.object.sha')
+          fi
+          [[ "$ref" == "$REVISION" ]] || { echo "Tag moved since build"; exit 1; }
+
+          files=(DesktopHub.exe "DesktopHub-${TAG#v}-windows-amd64-portable.zip" THIRD_PARTY_NOTICES.txt)
+          verify() {
+            sha256sum --binary -- "${files[@]}" | sed 's/ \*/  /' | diff -u <(tr -d '\r' < SHA256SUMS.txt) -
+          }
+          verify
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)
+          if [[ -z "$draft" ]]; then
+            gh release create "$TAG" --verify-tag --draft --title "Desktop Hub $TAG" --notes-from-tag
+            draft=true
+          fi
+          if [[ "$draft" == true ]]; then
+            gh release upload "$TAG" "${files[@]}" SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --draft=false
+          else
+            echo "Release already public. Checking existing assets without replacing them."
+          fi
+
+          gh release download "$TAG" --dir "$RUNNER_TEMP/published"
+          if [[ "$draft" == true ]]; then
+            cmp SHA256SUMS.txt "$RUNNER_TEMP/published/SHA256SUMS.txt"
+          fi
+          cd "$RUNNER_TEMP/published"
+          verify
+          gh release view "$TAG" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
