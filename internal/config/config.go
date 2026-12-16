@@ -28,18 +28,41 @@ type Index struct {
 	Hidden, Paused             bool
 	Rate                       int
 }
+type Capture struct {
+	SnipKey, RecordKey, Directory string
+	FPS                           int
+	Cursor                        bool
+}
+
+func DefaultCapture() Capture {
+	return Capture{SnipKey: "Ctrl+Alt+S", RecordKey: "Ctrl+Alt+F9", FPS: 24, Cursor: true}
+}
+
 type Settings struct {
 	Theme, Hotkey string
 	Schedule      Schedule
 	Power         Power
 	Index         Index
+	Capture       Capture
 }
 
 func Default() Settings {
-	return Settings{Theme: "system", Hotkey: "Alt+Space", Schedule: Schedule{Enabled: true, Daily: "20:00", Reminders: []int{10, 5, 1}}, Power: Power{Mode: "auto", Interval: 60}, Index: Index{Backend: "auto", Roots: []string{}, Extensions: []string{}, Exclude: []string{"node_modules", ".git", "AppData", "$RECYCLE.BIN"}, Rate: 1200}}
+	return Settings{Theme: "system", Hotkey: "Alt+Space", Capture: DefaultCapture(), Schedule: Schedule{Enabled: true, Daily: "20:00", Reminders: []int{10, 5, 1}}, Power: Power{Mode: "auto", Interval: 60}, Index: Index{Backend: "auto", Roots: []string{}, Extensions: []string{}, Exclude: []string{"node_modules", ".git", "AppData", "$RECYCLE.BIN"}, Rate: 1200}}
+}
+
+// Decode preserves pre-capture settings, including an explicitly disabled schedule.
+func Decode(b []byte) (Settings, error) {
+	s := Settings{Capture: DefaultCapture()}
+	if err := json.Unmarshal(b, &s); err != nil {
+		return s, err
+	}
+	return s, s.Validate()
 }
 func ValidTime(s string) bool { _, err := time.Parse("15:04", s); return len(s) == 5 && err == nil }
 func (s Settings) Validate() error {
+	if !slices.Contains([]int{15, 24, 30}, s.Capture.FPS) || len(s.Capture.SnipKey) > 64 || len(s.Capture.RecordKey) > 64 || len(s.Capture.Directory) > 32000 || strings.ContainsAny(s.Capture.Directory, "\x00\r\n") {
+		return errors.New("截图或录屏设置无效")
+	}
 	if !slices.Contains([]string{"system", "dark", "light"}, s.Theme) || strings.TrimSpace(s.Hotkey) == "" {
 		return errors.New("主题或快捷键无效")
 	}
@@ -98,10 +121,7 @@ func Read(path string) (Settings, error) {
 	if err != nil {
 		return s, err
 	}
-	if err = json.Unmarshal(b, &s); err != nil {
-		return s, err
-	}
-	return s, s.Validate()
+	return Decode(b)
 }
 func Save(path string, s Settings) error {
 	if err := s.Validate(); err != nil {

@@ -36,6 +36,17 @@ func (h *Hub) dispatch(method string, args []json.RawMessage) (any, error) {
 	case "Quick":
 		api.Quick()
 		return nil, nil
+	case "CaptureAction":
+		if !decode(&s) {
+			return nil, invalid
+		}
+		return nil, api.CaptureAction(s)
+	case "CaptureOptions":
+		var v config.Capture
+		if !decode(&v) {
+			return nil, invalid
+		}
+		return nil, api.CaptureOptions(v)
 	case "Rescan":
 		api.Rescan()
 		return nil, nil

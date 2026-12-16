@@ -154,11 +154,13 @@ func (h *Hub) restore(b backup) error {
 	return nil
 }
 func (h *Hub) importConfig(c config.Settings) error {
-	if e := c.Validate(); e != nil {
+	h.quick.hot.Lock()
+	defer h.quick.hot.Unlock()
+	if e := validateCapture(c); e != nil {
 		return e
 	}
-	if e := platform.CheckHotkey(c.Hotkey); e != nil {
-		return e
+	if h.screen.Status().Phase != "" {
+		return errors.New("请先完成当前截图或录屏再导入配置")
 	}
 	for _, root := range c.Index.Roots {
 		if !platform.SafeRoot(root) {
@@ -181,14 +183,25 @@ func (h *Hub) importConfig(c config.Settings) error {
 	h.planner.Reset()
 	e := h.applyIndex(c.Index, true)
 	h.mu.Unlock()
+	var launcherErr error
+	keysErr := h.shell.Call(func() error {
+		// Release the old binding first so an import may swap shortcuts.
+		h.quick.window.Hotkey.Close()
+		screenErr := h.screen.Reload(c.Capture)
+		launcherErr = h.quick.window.Hotkey.Register(h.shell.Handle, c.Hotkey)
+		return errors.Join(screenErr, launcherErr)
+	})
+	h.mu.Lock()
+	h.quick.hotErr = ""
+	if launcherErr != nil {
+		h.quick.hotErr = launcherErr.Error()
+	}
+	h.mu.Unlock()
 	if e != nil {
 		return e
 	}
-	if err := h.Binding().Hotkey(c.Hotkey); err != nil {
-		h.mu.Lock()
-		h.quick.hotErr = err.Error()
-		h.mu.Unlock()
-		return fmt.Errorf("配置已导入，快捷键需重新设置 %w", err)
+	if keysErr != nil {
+		return fmt.Errorf("配置已导入，快捷键需重新设置 %w", keysErr)
 	}
 	h.db.Record("导入设置", "已暂停自动关机和保活")
 	return nil
@@ -232,8 +245,8 @@ func (a *API) Transfer(kind, path string) error {
 		return errors.New("超过 32 MB 限制")
 	}
 	if kind == "load" {
-		var c config.Settings
-		if err := json.Unmarshal(data, &c); err != nil {
+		c, err := config.Decode(data)
+		if err != nil {
 			return err
 		}
 		if !platform.Confirm("确认导入并替换设置？将暂停关机和保活、重建索引。仅导入可信文件。") {

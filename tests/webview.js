@@ -7,6 +7,15 @@
     }),
     emit = (...v) => window.runtime.EventsEmit("test-report", ...v);
   const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+  const saved = new Set();
+  window.runtime.EventsOn("snapshot-saved", (name) => saved.add(name));
+  window.runtime.EventsOn("snapshot-error", (name) =>
+    emit("fail", "cannot save " + name),
+  );
+  async function snapshot(name) {
+    emit(name);
+    await until(() => saved.has(name), name + " screenshot timed out");
+  }
   function check(value, msg) {
     if (!value) throw Error(msg);
   }
@@ -28,11 +37,21 @@
     );
     await until(() => document.querySelector("main h1"), "dashboard");
     await until(async () => !(await api.State()).quick.scanning, "inventory");
+    check(
+      s.cfg.Capture.FPS === 24 && s.cfg.Capture.Cursor && !s.capture.Phase,
+      "capture defaults",
+    );
+    check(
+      s.quick.recent.some((i) => i.Target === "snip") &&
+        s.quick.recent.some((i) => i.Target === "record"),
+      "capture commands",
+    );
     const pages = [
       "概览",
       "定时关机",
       "会话保活",
       "快捷启动",
+      "截图与录屏",
       "文件搜索",
       "通用设置",
       "日志与诊断",
@@ -46,16 +65,63 @@
       await delay(250);
       const el = document.querySelector("main");
       check(el.scrollWidth <= el.clientWidth + 1, title + " overflow");
-      emit("page" + index);
+      await snapshot("page" + index);
     }
+    const capturePage = pages.indexOf("截图与录屏");
+    document.querySelectorAll("aside button")[capturePage].click();
+    await until(
+      () => document.querySelector('[aria-label="录屏帧率"]'),
+      "capture settings",
+    );
+    let refused = false;
+    try {
+      await api.CaptureOptions({ ...s.cfg.Capture, SnipKey: s.cfg.Hotkey });
+    } catch (err) {
+      refused = String(err).includes("重复");
+    }
+    check(
+      refused &&
+        (await api.State()).cfg.Capture.SnipKey === s.cfg.Capture.SnipKey,
+      "duplicate shortcut",
+    );
+    document.querySelector('[aria-label="清除截图"]').click();
+    document.querySelector('[aria-label="清除录屏"]').click();
+    const fps = document.querySelector('[aria-label="录屏帧率"]');
+    fps.value = "15";
+    fps.dispatchEvent(new Event("change", { bubbles: true }));
+    document.querySelector(".capture-options input").click();
+    await until(
+      () =>
+        !document.querySelector(".capture-save .primary").disabled &&
+        !document.querySelector('[aria-label="截图"]').value &&
+        !document.querySelector('[aria-label="录屏"]').value &&
+        !document.querySelector(".capture-options input").checked &&
+        fps.value === "15",
+      "dirty settings",
+    );
+    document.querySelector(".capture-save .primary").click();
+    await until(async () => {
+      const c = (await api.State()).cfg.Capture;
+      return !c.SnipKey && !c.RecordKey && !c.Cursor && c.FPS === 15;
+    }, "capture save");
     await api.Theme("dark");
     await until(
       () => document.querySelector(".app").dataset.theme === "dark",
       "theme",
     );
+    document.querySelector(".toast")?.click();
+    window.runtime.WindowSetSize(790, 610);
+    await delay(400);
+    check(
+      document.querySelector("main").scrollWidth <=
+        document.querySelector("main").clientWidth + 1,
+      "compact capture overflow",
+    );
+    await snapshot("capture-dark");
+    window.runtime.WindowSetSize(1060, 738);
     document.querySelector("aside button").click();
     await delay(300);
-    emit("dark");
+    await snapshot("dark");
     await api.Plan("skip", "", "", 0);
     check(Object.values((await api.State()).plan.Dates).includes(""), "skip");
     await api.Plan("now", "", "", 0);

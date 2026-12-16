@@ -1,6 +1,13 @@
 {
   "Theme": "system",
   "Hotkey": "Alt+Space",
+  "Capture": {
+    "SnipKey": "Ctrl+Alt+S",
+    "RecordKey": "Ctrl+Alt+F9",
+    "Directory": "",
+    "FPS": 24,
+    "Cursor": true
+  },
   "Schedule": {
     "Enabled": true,
     "CatchUp": false,

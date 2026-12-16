@@ -24,3 +24,13 @@ func TestRanking(t *testing.T) {
 		t.Fatal("command")
 	}
 }
+func TestCaptureCommands(t *testing.T) {
+	c := Catalog{}
+	c.Replace(Commands(), map[string]Usage{})
+	for query, command := range map[string]string{"截图": "snip", "jietu": "snip", "snip": "snip", "record": "record", "录屏": "record", "luping": "record"} {
+		got := c.Search(context.Background(), query, 1)
+		if len(got) != 1 || got[0].Target != command {
+			t.Fatalf("%s -> %v", query, got)
+		}
+	}
+}

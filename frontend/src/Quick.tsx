@@ -42,7 +42,18 @@ export function Recents({ s, run }: Props) {
       </div>
       <div className="tiles">
         {items.map((v, i) => (
-          <button key={v.ID} title={v.Name} onClick={() => run(api.Open(v.ID))}>
+          <button
+            key={v.ID}
+            title={v.Name}
+            onClick={() =>
+              run(
+                v.Kind === "命令" &&
+                  (v.Target === "snip" || v.Target === "record")
+                  ? api.CaptureAction(v.Target)
+                  : api.Open(v.ID),
+              )
+            }
+          >
             <span
               style={{
                 background: [

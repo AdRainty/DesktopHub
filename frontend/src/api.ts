@@ -12,6 +12,13 @@ export type Schedule = {
   Reminders: number[];
 };
 export type Power = { Enabled: boolean; Mode: string; Interval: number };
+export type CaptureOptions = {
+  SnipKey: string;
+  RecordKey: string;
+  Directory: string;
+  FPS: number;
+  Cursor: boolean;
+};
 export type Item = {
   ID: string;
   Name: string;
@@ -27,6 +34,22 @@ export type Item = {
   Last?: number;
 };
 export type State = {
+  capture: {
+    Phase:
+      | ""
+      | "snip"
+      | "record"
+      | "starting"
+      | "recording"
+      | "paused"
+      | "finishing";
+    SnipIssue: string;
+    RecordIssue: string;
+    Issue: string;
+    Directory: string;
+    LastFile: string;
+    Pins: number;
+  };
   autostart: boolean;
   files: {
     active: string;
@@ -53,6 +76,7 @@ export type State = {
     };
     Theme: string;
     Hotkey: string;
+    Capture: CaptureOptions;
     Schedule: Schedule;
     Power: Power;
   };

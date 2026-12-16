@@ -213,6 +213,11 @@ func (c *Catalog) Search(ctx context.Context, raw string, limit int) []Item {
 }
 func Commands() []Item {
 	list := []Item{}
+	for _, a := range [][4]string{{"框选截图", "snip", "截", "截图 截屏 截图标注 贴图 screenshot capture"}, {"区域录屏", "record", "录", "录屏 屏幕录制 录像 video recorder"}} {
+		v := New(a[0], a[1], "命令", "Desktop Hub")
+		v.Alias, v.Icon, v.Keywords = a[1], a[2], a[3]
+		list = append(list, v)
+	}
 	for _, a := range [][3]string{{"定时关机", "shutdown", "时"}, {"会话保活", "keepalive", "电"}, {"文件搜索", "file", "查"}, {"网址收藏", "bookmark", "链"}, {"快捷启动", "shortcuts", "快"}, {"通用设置", "settings", "设"}, {"日志诊断", "logs", "志"}, {"控制面板", "home", "主"}} {
 		v := New(a[0], a[1], "命令", "Desktop Hub")
 		v.Alias = a[1]

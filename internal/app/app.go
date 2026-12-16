@@ -22,6 +22,7 @@ type Hub struct {
 	files               fileService
 	ready               chan struct{}
 	quick               shortcuts
+	screen              platform.ScreenTools
 	planner             *scheduler.Engine
 	power               *keepalive.Controller
 	changed             chan struct{}
@@ -108,6 +109,7 @@ func (h *Hub) start(ctx context.Context) error {
 	}
 	h.startIndex()
 	h.startLauncher()
+	h.startCapture()
 	h.startPower()
 	h.db.Record("程序启动", "Windows amd64")
 	h.bus.On("config", func(any) { h.panel.Refresh() })
@@ -117,6 +119,8 @@ func (h *Hub) Stop() {
 	if h.cancel != nil {
 		h.cancel()
 		h.panel.Close()
+		h.shell.Call(func() error { h.screen.Close(); return nil })
+		h.screen.Wait()
 		h.files.index.Close()
 		h.wg.Wait()
 		platform.SessionEvents(h.shell.Handle, false)
@@ -132,6 +136,7 @@ func (h *Hub) Stop() {
 }
 func (h *Hub) menu() []platform.Action {
 	items := []platform.Action{{Title: "快速访问", ID: "quick"}, {Title: "打开 Desktop Hub", ID: "home"}}
+	items = append(items, h.captureMenu()...)
 	items = append(items, h.powerMenu()...)
 	items = append(items, platform.Action{Title: "文件索引", ID: "index"})
 	return append(items, platform.Action{Title: "通用设置", ID: "settings"}, platform.Action{Title: "退出", ID: "quit"})
@@ -143,6 +148,13 @@ func (h *Hub) action(id string) {
 	}
 	if id == "quick" {
 		h.Binding().Quick()
+		return
+	}
+	switch id {
+	case "snip", "record", "pause", "stop", "cancel", "unpin":
+		if err := h.Binding().CaptureAction(id); err != nil {
+			platform.Alert(err.Error())
+		}
 		return
 	}
 	if id == "toggle" || id == "skip" || id == "delay" {
@@ -191,7 +203,7 @@ func (a *API) State() map[string]any {
 	h := a.h
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return map[string]any{"autostart": h.autostart, "files": h.indexState(), "quick": h.quickState(), "cfg": h.cfg, "root": h.root, "dry": h.dry, "portable": h.portable, "warning": h.warning, "memory": platform.WorkingSet(), "plan": h.planner.State(time.Now()), "power": h.power.Status, "idle": idle()}
+	return map[string]any{"capture": h.screen.Status(), "autostart": h.autostart, "files": h.indexState(), "quick": h.quickState(), "cfg": h.cfg, "root": h.root, "dry": h.dry, "portable": h.portable, "warning": h.warning, "memory": platform.WorkingSet(), "plan": h.planner.State(time.Now()), "power": h.power.Status, "idle": idle()}
 }
 func idle() int {
 	d, e := (platform.Power{}).Idle()

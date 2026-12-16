@@ -10,6 +10,13 @@
 
 `internal/panel` 使用继承的标准输入输出匿名管道，按行传输 JSON 和带序号的回复。无本机 HTTP 服务或外部端口。`internal/app/dispatch.go` 是面板可调用的明确方法列表。文件选择在面板内调用原生对话框，数据库和系统动作留在常驻进程。查询结果执行使用后端 ID，启动器只执行当前后端返回的项目。子进程收到 EOF 自动退出。
 
+## 截图、贴图与录屏
+
+- `internal/app/capture.go` 统一处理托盘、快速访问和设置页入口。各功能有独立的 RegisterHotKey 标识，配置变更时检查冲突。旧设置在解码前补入 Capture 默认值，用户清空的键和关闭的指针选项仍然保留。
+- `internal/capture` 维护选区、八个缩放点、标注历史、工具栏停靠与 NV12 转换。`internal/platform/windows/capture_*.go` 由现有 Shell 线程管理窗口，用不可变状态快照通知面板。按需分配顶向下 DIB。预览、剪贴板、PNG 与贴图共用图像合成，辅助线和工具条只绘制在预览阶段。文字输入使用 Win32 EDIT。贴图持有选区副本，关窗释放图形对象。
+- 录屏只在确认后创建工作线程。先隐藏编辑器并等待桌面合成，按固定选区取帧，按需合成指针，在专用 MTA 线程使用 [Media Foundation Sink Writer](https://learn.microsoft.com/en-us/windows/win32/medfound/tutorial--using-the-sink-writer-to-encode-video) 和 [H.264 编码器](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-encoder)。媒体组件只在录屏时加载，不随包分发。暂停期间停止取帧，时间戳使用扣除暂停时间的实际单调时钟。
+- 录制边框是镂空的独立窗口。控制条优先停靠在录区外，放不下时尝试 [WDA_EXCLUDEFROMCAPTURE](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity)，不支持时只留托盘和快捷键。退出时先取消录制并等待收尾。输出使用同目录临时文件，编码成功后才以不覆盖已有文件的方式改名。图片不经面板管道或数据库。
+
 ## 电源与调度
 
 `internal/scheduler` 用本地日历计算候选，`plans` 的空字符串代表跳过。按本地日期和分钟生成去重键，执行自动计划之前先在 `attempts` 持久化认领。失败默认不重复尝试。15 秒内定时复核，接近触发点时缩短等待，计划调整、唤醒和时钟消息可提前唤醒。正常连续检查容差 30 秒。

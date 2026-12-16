@@ -9,11 +9,13 @@ import {
   ChevronRight,
   X,
   CheckCircle2,
+  ScanLine,
 } from "lucide-react";
 import { api, host, type State, type Props, useTimeString } from "./api";
 import "./style.css";
 import { SchedulePage, PowerPage, Next } from "./Power";
 import { Index } from "./Index";
+import { Capture } from "./Capture";
 import { Database } from "lucide-react";
 import { Shortcuts, Recents } from "./Quick";
 import { Timer, ShieldCheck, Command } from "lucide-react";
@@ -23,6 +25,7 @@ const pages = {
   schedule: ["定时关机", Timer, SchedulePage],
   power: ["会话保活", ShieldCheck, PowerPage],
   shortcuts: ["快捷启动", Command, Shortcuts],
+  capture: ["截图与录屏", ScanLine, Capture],
   index: ["文件搜索", Database, Index],
   settings: ["通用设置", Settings2, Settings],
   logs: ["日志与诊断", Activity, Logs],

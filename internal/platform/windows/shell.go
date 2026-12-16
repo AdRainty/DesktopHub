@@ -12,6 +12,19 @@ import (
 
 var user = windows.NewLazySystemDLL("user32.dll")
 var appendMenu = user.NewProc("AppendMenuW")
+var loadCursorW = user.NewProc("LoadCursorW")
+var loadIconW = user.NewProc("LoadIconW")
+
+// MAKEINTRESOURCE encodes numbers in pointer arguments. Pass those IDs to
+// User32 as integers; converting them to Go pointers trips checkptr.
+func systemCursor(id uintptr) win.HCURSOR {
+	h, _, _ := loadCursorW.Call(0, id)
+	return win.HCURSOR(h)
+}
+func resourceIcon(instance win.HINSTANCE, id uintptr) win.HICON {
+	h, _, _ := loadIconW.Call(uintptr(instance), id)
+	return win.HICON(h)
+}
 
 func str(s string) *uint16 { v, _ := windows.UTF16PtrFromString(s); return v }
 func Alert(msg string) {
@@ -45,13 +58,14 @@ func Instance(name string) (func(), error) {
 
 type Action struct{ Title, ID string }
 type Shell struct {
-	Name    string
-	Menu    func() []Action
-	Action  func(string)
-	Message func(win.HWND, uint32, uintptr, uintptr) bool
-	Handle  win.HWND
-	jobs    chan func()
-	done    chan struct{}
+	Name      string
+	Menu      func() []Action
+	Action    func(string)
+	Message   func(win.HWND, uint32, uintptr, uintptr) bool
+	Handle    win.HWND
+	jobs      chan func()
+	done      chan struct{}
+	recording bool
 }
 
 func (s *Shell) Start() error {
@@ -102,9 +116,9 @@ func (s *Shell) loop(ready chan error) {
 	defer close(s.done)
 	taskbar := win.RegisterWindowMessage(str("TaskbarCreated"))
 	instance := win.GetModuleHandle(nil)
-	icon := win.LoadIcon(instance, win.MAKEINTRESOURCE(1))
+	icon := resourceIcon(instance, 1)
 	if icon == 0 {
-		icon = win.LoadIcon(0, win.MAKEINTRESOURCE(32512))
+		icon = resourceIcon(0, 32512)
 	}
 	n := win.NOTIFYICONDATA{UID: 1, UFlags: win.NIF_MESSAGE | win.NIF_ICON | win.NIF_TIP, UCallbackMessage: trayMsg, HIcon: icon}
 	n.CbSize = uint32(unsafe.Sizeof(n))
@@ -114,6 +128,9 @@ func (s *Shell) loop(ready chan error) {
 		case taskbar:
 			if taskbar != 0 && !win.Shell_NotifyIcon(win.NIM_ADD, &n) {
 				slog.Warn("托盘恢复失败")
+			}
+			if s.recording {
+				s.Recording(true)
 			}
 		case activateMsg:
 			go s.Action("home")

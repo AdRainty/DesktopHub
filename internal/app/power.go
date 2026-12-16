@@ -34,17 +34,31 @@ func (h *Hub) message(_ win.HWND, m uint32, w, l uintptr) bool {
 		default:
 			return false
 		}
-		if h.quick.window != nil {
+		if h.quick.window != nil && h.quick.window.Hotkey.Matches(w) {
 			h.quick.window.Toggle()
+		} else if h.quick.window != nil {
+			h.quick.window.Dismiss()
+			h.screen.Hotkey(w)
 		}
 		return true
 	case 0x02B1: // WM_WTSSESSION_CHANGE
+		if w == 2 || w == 4 || w == 6 || w == 7 {
+			h.screen.Interrupt()
+		}
 		h.mu.Lock()
 		h.bus.Publish("session", w == 1 || w == 3 || w == 5 || w == 8)
 		h.mu.Unlock()
 	case 0x0218, 0x001e: // WM_POWERBROADCAST / WM_TIMECHANGE
+		if m == 0x0218 && w == 4 { // PBT_APMSUSPEND
+			h.screen.Interrupt()
+		}
 		h.wake()
+	case win.WM_DISPLAYCHANGE:
+		h.screen.Interrupt()
 	case win.WM_ENDSESSION:
+		if w != 0 {
+			h.screen.Interrupt()
+		}
 		h.mu.Lock()
 		if w == 0 {
 			h.planner.Cancel("Windows 取消关机")

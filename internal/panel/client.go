@@ -60,6 +60,17 @@ func (c *Client) Call(name string, args []any) (any, error) {
 	if name == "Transfer" || name == "Pick" || name == "Ready" {
 		return nil, errors.New("需使用原生对话框")
 	}
+	if name == "CaptureAction" && len(args) == 1 && (args[0] == "snip" || args[0] == "record") {
+		// Only panel-initiated captures minimize it. A user can still capture
+		// the panel itself by using a shortcut or the tray.
+		runtime.WindowMinimise(c.ctx)
+		time.Sleep(230 * time.Millisecond)
+		v, err := c.send(name, args)
+		if err != nil {
+			runtime.WindowUnminimise(c.ctx)
+		}
+		return v, err
+	}
 	return c.send(name, args)
 }
 func (c *Client) send(name string, args []any) (any, error) {

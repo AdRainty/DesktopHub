@@ -77,7 +77,7 @@ func (c canvas) icon(v search.Item, x, y int) {
 	c.box(x, y, 32, 32, colors[int([]rune(v.Name + " ")[0])%len(colors)], 8)
 	font := 3
 	if v.Kind == "命令" {
-		if glyph := map[string]string{"shutdown": "\ue7e8", "keepalive": "\ue83d", "file": "\ue721", "bookmark": "\ue734", "shortcuts": "\ue945", "settings": "\ue713", "logs": "\ue9f9", "home": "\ue80f"}[v.Target]; glyph != "" {
+		if glyph := map[string]string{"snip": "\ue8c6", "record": "\ue714", "shutdown": "\ue7e8", "keepalive": "\ue83d", "file": "\ue721", "bookmark": "\ue734", "shortcuts": "\ue945", "settings": "\ue713", "logs": "\ue9f9", "home": "\ue80f"}[v.Target]; glyph != "" {
 			title = glyph
 			font = 4
 		}

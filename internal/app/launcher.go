@@ -223,6 +223,12 @@ func (a *API) Hotkey(key string) error {
 	s := &h.quick
 	s.hot.Lock()
 	defer s.hot.Unlock()
+	h.mu.Lock()
+	capture := h.cfg.Capture
+	h.mu.Unlock()
+	if err := platform.CheckDistinctKeys(key, capture.SnipKey, capture.RecordKey); err != nil {
+		return err
+	}
 	set := func(k string) error {
 		return h.shell.Call(func() error { return s.window.Hotkey.Register(h.shell.Handle, k) })
 	}
@@ -263,6 +269,10 @@ func (h *Hub) execute(v search.Item, mode string) error {
 	}
 	if v.Kind == "命令" {
 		switch v.Target {
+		case "snip", "record":
+			if e := h.Binding().CaptureAction(v.Target); e != nil {
+				return e
+			}
 		case "shutdown":
 			h.action("schedule")
 		case "keepalive":

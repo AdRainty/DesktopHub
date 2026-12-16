@@ -18,7 +18,7 @@
 脚本显式指定 Windows amd64 和 CGO_ENABLED=0。依次执行 npm ci、tsc、Vite、资源编译、Go 测试、生产链接、许可收集和白名单打包。开发时可执行 `.\build.ps1 -SkipInstall -NoPackage`。构建使用 `desktop,production,wv2runtime.error`，缺少 WebView2 时不触发安装。未包含代码签名。输出如下。
 
 - `out/DesktopHub.exe` 标准模式单文件。
-- `out/DesktopHub-1.0.0-windows-amd64-portable.zip` 便携包，含便携标记、文档和配置样本。
+- `out/DesktopHub-1.1.0-windows-amd64-portable.zip` 便携包，含便携标记、文档和配置样本。
 - `out/THIRD_PARTY_NOTICES.txt` 与 `out/SHA256SUMS.txt`。
 
 构建前端前没有 `frontend/dist`，此时直接在根执行 `go build` 会缺少嵌入资源。请先运行构建脚本。本机 Go 工具链为 386，独立执行命令也需设置 GOARCH。
@@ -36,7 +36,24 @@ go test -run '^$' -bench BenchmarkSearch50K -benchtime=15x ./internal/search/nat
 .\tests\performance.ps1 -ClosePanel
 ```
 
-WebView2 脚本会创建临时模拟目录并短暂显示界面，保存七页及深色预览。只在 `e2e` 编译标签中启用内嵌页面验收。性能脚本使用生产 EXE，测量主进程及其窗口和 WebView2 后代进程，再次启动同一模拟实例验证唤回。请在无其他模拟实例的交互桌面顺序运行。
+WebView2 脚本会创建临时模拟目录并短暂显示界面，保存八页及深色、窄窗预览。只在 `e2e` 编译标签中启用内嵌页面验收。性能脚本使用生产 EXE，测量主进程及其窗口和 WebView2 后代进程，再次启动同一模拟实例验证唤回。请在无其他模拟实例的交互桌面顺序运行。
+
+### 截图与录屏验收
+
+在有 Media Foundation 和 H.264 编码器的交互式 Windows 上运行 `.\tests\capture.ps1`，可加 `-Race`。测试只使用合成图和自建窗口，输出放在 `out\capture-<随机编号>`。如果 PATH 中已有 ffprobe，脚本还会解码检查视频轨道、帧数和时长。ffprobe 仅供测试，运行应用不需要它。
+
+真实剪贴板读写测试可加 `-Clipboard` 或在独立测试环境运行以下命令。测试子进程必须能创建全新的[非交互窗口站](https://learn.microsoft.com/en-us/windows/win32/winstation/window-stations)，否则测试会在写入前退出，避免影响现有剪贴板。
+
+```powershell
+$env:GOARCH="amd64"
+$env:HUB_CLIPBOARD_TEST="1"
+go test -count=1 -run '^TestCaptureClipboard$' ./internal/platform/windows
+Remove-Item Env:HUB_CLIPBOARD_TEST
+$env:HUB_VIDEO_BENCH="$PWD\out"
+go test -count=1 -v -run '^TestFullHDRecording$' ./internal/platform/windows
+Remove-Item Env:HUB_VIDEO_BENCH
+go test -run '^$' -bench BenchmarkNV12FullHD -benchtime=20x ./internal/capture
+```
 
 原生交互测试需要显式选择。以下仅申请后立即释放电源请求，读取当前会话和应用清单，使用独立测试窗口与模拟命令。不会调用关机、登录启动写入或 SendInput。
 

@@ -30,10 +30,13 @@ func init() {
 				runtime.Quit(ctx)
 			case "file":
 				os.WriteFile(filepath.Join(dir, "simulation-files", "本机测试.txt"), []byte("test"), 0600)
-			case "page0", "page1", "page2", "page3", "page4", "page5", "page6", "dark":
+			case "page0", "page1", "page2", "page3", "page4", "page5", "page6", "page7", "capture-dark", "dark":
 				if e := platform.Capture(name+"Main", filepath.Join(dir, status+".png")); e != nil {
 					slog.Warn("capture", "error", e)
+					runtime.EventsEmit(ctx, "snapshot-error", status)
+					return
 				}
+				runtime.EventsEmit(ctx, "snapshot-saved", status)
 			}
 		})
 		runtime.WindowShow(ctx)

@@ -42,7 +42,7 @@ type Launcher struct {
 func (l *Launcher) Init() error {
 	l.icons = map[string]win.HICON{}
 	inst := win.GetModuleHandle(nil)
-	wc := win.WNDCLASSEX{LpszClassName: str(l.Shell.Name + "Quick"), HInstance: inst, Style: 0x20000, HCursor: win.LoadCursor(0, win.MAKEINTRESOURCE(32512)), LpfnWndProc: syscall.NewCallback(l.proc)}
+	wc := win.WNDCLASSEX{LpszClassName: str(l.Shell.Name + "Quick"), HInstance: inst, Style: 0x20000, HCursor: systemCursor(win.IDC_ARROW), LpfnWndProc: syscall.NewCallback(l.proc)}
 	wc.CbSize = uint32(unsafe.Sizeof(wc))
 	if win.RegisterClassEx(&wc) == 0 {
 		return errors.New("无法注册快速访问窗口")
@@ -130,6 +130,11 @@ func (l *Launcher) Toggle() {
 		return
 	}
 	l.Show("")
+}
+func (l *Launcher) Dismiss() {
+	if l.hwnd != 0 && win.IsWindowVisible(l.hwnd) {
+		l.hide()
+	}
 }
 func (l *Launcher) Show(q string) {
 	if l.hwnd == 0 {

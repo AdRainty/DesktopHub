@@ -37,9 +37,31 @@ func parseKey(raw string) (uintptr, uintptr, error) {
 }
 
 type Hotkey struct {
-	h   win.HWND
-	id  uintptr
-	key string
+	h    win.HWND
+	id   uintptr
+	key  string
+	slot uintptr
+}
+
+func (k *Hotkey) Matches(id uintptr) bool { return id != 0 && k.id == id }
+
+func CheckDistinctKeys(keys ...string) error {
+	seen := make(map[[2]uintptr]bool)
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		mods, v, err := parseKey(key)
+		if err != nil {
+			return err
+		}
+		pair := [2]uintptr{mods, v}
+		if seen[pair] {
+			return fmt.Errorf("快捷键 %s 与其他功能重复", key)
+		}
+		seen[pair] = true
+	}
+	return nil
 }
 
 func (k *Hotkey) Register(h win.HWND, key string) error {
@@ -50,9 +72,9 @@ func (k *Hotkey) Register(h win.HWND, key string) error {
 	if e != nil {
 		return e
 	}
-	id := uintptr(1)
-	if k.id == 1 {
-		id = 2
+	id := 2*k.slot + 1
+	if k.id == id {
+		id++
 	}
 	r, _, err := user.NewProc("RegisterHotKey").Call(uintptr(h), id, mods, v)
 	if r == 0 {
@@ -68,6 +90,7 @@ func (k *Hotkey) Close() {
 	if k.id != 0 {
 		user.NewProc("UnregisterHotKey").Call(uintptr(k.h), k.id)
 		k.id = 0
+		k.key = ""
 	}
 }
 func (s *Shell) Call(fn func() error) error {

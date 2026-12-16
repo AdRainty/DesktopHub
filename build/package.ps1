@@ -26,7 +26,7 @@ foreach ($module in @("react","react-dom","scheduler","lucide-react","tailwindcs
 [IO.File]::WriteAllText("$target\THIRD_PARTY_NOTICES.txt",$notices.ToString())
 [IO.File]::WriteAllText("$target\portable-marker","Desktop Hub portable")
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$name="DesktopHub-1.0.0-windows-amd64-portable.zip"
+$name="DesktopHub-1.1.0-windows-amd64-portable.zip"
 $tmp=Join-Path $target ([guid]::NewGuid().ToString('N')+".zip")
 $zip=[IO.Compression.ZipFile]::Open($tmp,'Create')
 try {
