@@ -34,6 +34,16 @@ p,small{color:var(--sub);font-size:13px;overflow-wrap:anywhere}
 p{margin:6px 0}
 strong{font-size:22px;font-weight:600}
 section{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:20px;margin-bottom:16px;box-shadow:0 2px 4px #1e356904}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(72px,1fr));gap:4px}
+.tiles button{padding:10px 2px;flex-direction:column;border:0;max-width:110px}
+.tiles span{width:33px;height:33px;line-height:33px;color:white;border-radius:9px;font-weight:600;font-size:16px}
+.tiles small,.item small{display:block;max-width:100%;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+kbd{border:1px solid var(--border);border-radius:5px;color:var(--sub);padding:1px 6px;font:12px 'Segoe UI'}
+.editor label{margin:5px 0;flex:1}
+.editor input:not([type=checkbox]),.editor select{flex:1}
+.item{display:flex;align-items:center;gap:8px;padding:11px 0;border-top:1px solid var(--border)}
+.item>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.item b svg{display:inline}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px}
 .hero{background:#182f58;color:#fff;padding:24px 28px;border:0}
 .hero svg{width:60px;height:60px;color:#92baff}

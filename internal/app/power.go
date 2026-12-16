@@ -26,6 +26,11 @@ func (h *Hub) initPower() error {
 }
 func (h *Hub) message(_ win.HWND, m uint32, w, l uintptr) bool {
 	switch m {
+	case win.WM_HOTKEY:
+		if h.quick.window != nil {
+			h.quick.window.Toggle()
+		}
+		return true
 	case 0x02B1: // WM_WTSSESSION_CHANGE
 		h.mu.Lock()
 		h.bus.Publish("session", w == 1 || w == 3 || w == 5 || w == 8)

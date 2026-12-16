@@ -1,0 +1,299 @@
+package app
+
+import (
+	"context"
+	"database/sql"
+	platform "desktophub/internal/platform/windows"
+	"desktophub/internal/scheduler"
+	"desktophub/internal/search"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/google/uuid"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type shortcuts struct {
+	mu        sync.Mutex
+	hot       sync.Mutex
+	catalog   search.Catalog
+	inventory platform.Inventory
+	custom    []search.Item
+	window    *platform.Launcher
+	scanning  bool
+	hotErr    string
+}
+
+func (h *Hub) startLauncher() {
+	s := &h.quick
+	s.mu.Lock()
+	err := h.reload()
+	s.mu.Unlock()
+	if err != nil {
+		h.db.Record("读取快捷项失败", err.Error())
+	}
+	s.window = &platform.Launcher{Shell: h.shell, Search: &s.catalog, Ctx: h.ctx, Theme: h.cfg.Theme, Execute: func(v search.Item, mode string) {
+		if e := h.execute(v, mode); e != nil {
+			platform.Alert(e.Error())
+		}
+	}}
+	err = h.shell.Call(func() error {
+		if e := s.window.Init(); e != nil {
+			return e
+		}
+		return s.window.Hotkey.Register(h.shell.Handle, h.cfg.Hotkey)
+	})
+	if err != nil {
+		h.db.Record("快捷启动", err.Error())
+		s.hotErr = err.Error()
+	}
+	h.Binding().Rescan()
+}
+func (a *API) Rescan() {
+	h := a.h
+	s := &h.quick
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.scanning || h.ctx.Err() != nil {
+		return
+	}
+	s.scanning = true
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		v := platform.Discover(h.ctx)
+		s.mu.Lock()
+		s.inventory = v
+		err := h.reload()
+		s.scanning = false
+		s.mu.Unlock()
+		if err != nil {
+			h.db.Record("快捷项异常", err.Error())
+		}
+		h.db.Record("应用扫描", fmt.Sprintf("共 %d 条，其中 %d 条仅登记", len(v.Apps), v.Only))
+		h.bus.Publish("search", len(v.Apps))
+		runtime.EventsEmit(h.ctx, "refresh")
+	}()
+}
+func (h *Hub) reload() error {
+	s := &h.quick
+	custom := []search.Item{}
+	rows, err := h.db.Query("SELECT data FROM shortcuts ORDER BY rowid DESC")
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var raw []byte
+		var v search.Item
+		if err = rows.Scan(&raw); err != nil {
+			rows.Close()
+			return err
+		}
+		if json.Unmarshal(raw, &v) == nil && validKind(v.Kind) {
+			v.Source = "自定义"
+			custom = append(custom, v)
+		}
+	}
+	if err = rows.Close(); err != nil {
+		return err
+	}
+	s.custom = custom
+	items := append(search.Commands(), custom...)
+	items = append(items, s.inventory.Apps...)
+	u := map[string]search.Usage{}
+	rows, err = h.db.Query("SELECT id,hits,last,file FROM usage ORDER BY last DESC")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key, raw string
+		var v search.Usage
+		if err = rows.Scan(&key, &v.Hits, &v.Last, &raw); err != nil {
+			return err
+		}
+		u[key] = v
+		if raw != "" {
+			var f search.Item
+			if json.Unmarshal([]byte(raw), &f) == nil && f.IsFile() {
+				f.Source = "最近文件"
+				items = append(items, f)
+			}
+		}
+	}
+	s.catalog.Replace(items, u)
+	return rows.Err()
+}
+func validKind(k string) bool {
+	return k == "网址" || k == "应用" || k == "文件" || k == "文件夹"
+}
+func (a *API) SaveShortcut(v search.Item) error {
+	if !validKind(v.Kind) {
+		return errors.New("类型无效")
+	}
+	h := a.h
+	s := &h.quick
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v.Name = strings.TrimSpace(v.Name)
+	v.Target = strings.TrimSpace(v.Target)
+	v.Source = "自定义"
+	v.Last = 0
+	v.Hits = 0
+	if v.ID == "" {
+		v.ID = uuid.NewString()
+	} else if _, e := uuid.Parse(v.ID); e != nil {
+		return errors.New("无效标识")
+	}
+	if err := platform.Validate(v); err != nil {
+		return err
+	}
+	raw, e := json.Marshal(v)
+	if e != nil {
+		return e
+	}
+	if _, e = h.db.Exec("INSERT OR REPLACE INTO shortcuts VALUES(?,?)", v.ID, raw); e != nil {
+		return e
+	}
+	return h.reload()
+}
+func (a *API) DeleteShortcut(id string) error {
+	h := a.h
+	h.quick.mu.Lock()
+	defer h.quick.mu.Unlock()
+	if _, e := uuid.Parse(id); e != nil {
+		return e
+	}
+	if _, e := h.db.Exec("DELETE FROM shortcuts WHERE id=?", id); e != nil {
+		return e
+	}
+	if _, e := h.db.Exec("DELETE FROM usage WHERE id=?", id); e != nil {
+		return e
+	}
+	return h.reload()
+}
+func (a *API) Shortcuts() map[string]any {
+	s := &a.h.quick
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return map[string]any{"inventory": s.inventory, "custom": s.custom}
+}
+func (a *API) Pick(folder bool) (string, error) {
+	options := runtime.OpenDialogOptions{Title: "选择本机目标"}
+	if folder {
+		return runtime.OpenDirectoryDialog(a.h.ctx, options)
+	}
+	return runtime.OpenFileDialog(a.h.ctx, options)
+}
+func (a *API) Hotkey(key string) error {
+	h := a.h
+	s := &h.quick
+	s.hot.Lock()
+	defer s.hot.Unlock()
+	set := func(k string) error {
+		return h.shell.Call(func() error { return s.window.Hotkey.Register(h.shell.Handle, k) })
+	}
+	if err := set(key); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	old := h.cfg.Hotkey
+	v := h.cfg
+	v.Hotkey = key
+	err := h.save(v)
+	if err == nil {
+		s.hotErr = ""
+	}
+	h.mu.Unlock()
+	if err != nil {
+		set(old)
+	}
+	return err
+}
+func (a *API) Quick() { h := a.h; h.shell.Do(func() { h.quick.window.Toggle() }) }
+func (a *API) Open(id string) error {
+	v, ok := a.h.quick.catalog.Lookup(id)
+	if !ok {
+		return errors.New("项目已变更，请刷新")
+	}
+	return a.h.execute(v, "open")
+}
+func (h *Hub) execute(v search.Item, mode string) error {
+	if mode == "copy" {
+		return runtime.ClipboardSetText(h.ctx, v.Target)
+	}
+	if mode == "folder" {
+		if !platform.Local(v.Target) {
+			return errors.New("此项没有本机目录")
+		}
+		return platform.Launch(search.File(filepath.Dir(v.Target), true, 0, 0))
+	}
+	if v.Kind == "命令" {
+		switch v.Target {
+		case "shutdown":
+			h.action("schedule")
+		case "keepalive":
+			h.action("power")
+		case "file", "bookmark":
+			h.shell.Do(func() { h.quick.window.Show(v.Target + " ") })
+		case "settings", "shortcuts", "home", "logs":
+			h.action(v.Target)
+		default:
+			if !strings.HasPrefix(v.Target, "shutdown ") {
+				return errors.New("无效命令")
+			}
+			at := strings.TrimPrefix(v.Target, "shutdown ")
+			if !platform.Confirm("将今天的关机时间设为 " + at + "？") {
+				return nil
+			}
+			if e := h.Binding().Plan("set", time.Now().Format(scheduler.Date), at, 0); e != nil {
+				return e
+			}
+			h.action("schedule")
+			return nil
+		}
+	} else if validKind(v.Kind) {
+		if e := platform.Launch(v); e != nil {
+			return e
+		}
+	} else {
+		return errors.New("没有可靠的启动入口")
+	}
+	return h.recordUse(v)
+}
+func (h *Hub) recordUse(v search.Item) error {
+	s := &h.quick
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var u search.Usage
+	var file string
+	if v.IsFile() && v.Source != "自定义" {
+		raw, _ := json.Marshal(v)
+		file = string(raw)
+	}
+	e := h.db.QueryRow("INSERT INTO usage VALUES(?,1,?,?) ON CONFLICT(id) DO UPDATE SET hits=hits+1,last=excluded.last,file=excluded.file RETURNING hits,last", v.ID, time.Now().UnixMilli(), file).Scan(&u.Hits, &u.Last)
+	if e != nil && e != sql.ErrNoRows {
+		return e
+	}
+	s.catalog.Used(v.ID, u)
+	if file != "" {
+		if _, err := h.db.Exec("DELETE FROM usage WHERE file<>'' AND id NOT IN (SELECT id FROM usage WHERE file<>'' ORDER BY last DESC LIMIT 100)"); err != nil {
+			return err
+		}
+		if err := h.reload(); err != nil {
+			return err
+		}
+	}
+	runtime.EventsEmit(h.ctx, "refresh")
+	return nil
+}
+func (h *Hub) quickState() map[string]any {
+	s := &h.quick
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return map[string]any{"recent": s.catalog.Search(context.Background(), "", 9), "scanning": s.scanning, "apps": len(s.inventory.Apps) - s.inventory.Only, "hotErr": s.hotErr}
+}
