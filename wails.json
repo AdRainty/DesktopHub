@@ -1,0 +1,1 @@
+{"name":"DesktopHub","outputfilename":"DesktopHub","frontend:install":"npm ci","frontend:build":"npm run build","author":{"name":"Desktop Hub"}}
