@@ -16,6 +16,8 @@ import (
 )
 
 type Hub struct {
+	files               fileService
+	ready               chan struct{}
 	quick               shortcuts
 	planner             *scheduler.Engine
 	power               *keepalive.Controller
@@ -35,7 +37,7 @@ type API struct{ h *Hub }
 
 func (h *Hub) Binding() *API { return &API{h} }
 func New(root, name string, dry, portable bool) (*Hub, error) {
-	h := &Hub{root: root, path: filepath.Join(root, "settings.json"), dry: dry, portable: portable}
+	h := &Hub{ready: make(chan struct{}), root: root, path: filepath.Join(root, "settings.json"), dry: dry, portable: portable}
 	var err error
 	h.cfg, h.warning, err = config.Load(h.path)
 	if err != nil {
@@ -54,12 +56,14 @@ func New(root, name string, dry, portable bool) (*Hub, error) {
 	return h, nil
 }
 func (h *Hub) Start(ctx context.Context) {
+	defer close(h.ready)
 	h.ctx, h.cancel = context.WithCancel(ctx)
 	if e := h.shell.Start(); e != nil {
 		platform.Alert(e.Error())
 		runtime.Quit(ctx)
 		return
 	}
+	h.startIndex()
 	h.startLauncher()
 	h.startPower()
 	h.db.Record("程序启动", "Windows amd64")
@@ -68,6 +72,7 @@ func (h *Hub) Start(ctx context.Context) {
 func (h *Hub) Stop(context.Context) {
 	if h.cancel != nil {
 		h.cancel()
+		h.files.index.Close()
 		h.wg.Wait()
 		platform.SessionEvents(h.shell.Handle, false)
 		h.mu.Lock()
@@ -83,6 +88,7 @@ func (h *Hub) Stop(context.Context) {
 func (h *Hub) menu() []platform.Action {
 	items := []platform.Action{{Title: "快速访问", ID: "quick"}, {Title: "打开 Desktop Hub", ID: "home"}}
 	items = append(items, h.powerMenu()...)
+	items = append(items, platform.Action{Title: "文件索引", ID: "index"})
 	return append(items, platform.Action{Title: "通用设置", ID: "settings"}, platform.Action{Title: "退出", ID: "quit"})
 }
 func (h *Hub) action(id string) {
@@ -132,10 +138,11 @@ func (a *API) Theme(v string) error {
 	return h.save(c)
 }
 func (a *API) State() map[string]any {
+	<-a.h.ready
 	h := a.h
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return map[string]any{"quick": h.quickState(), "cfg": h.cfg, "root": h.root, "dry": h.dry, "portable": h.portable, "warning": h.warning, "memory": platform.WorkingSet(), "plan": h.planner.State(time.Now()), "power": h.power.Status, "idle": idle()}
+	return map[string]any{"files": h.indexState(), "quick": h.quickState(), "cfg": h.cfg, "root": h.root, "dry": h.dry, "portable": h.portable, "warning": h.warning, "memory": platform.WorkingSet(), "plan": h.planner.State(time.Now()), "power": h.power.Status, "idle": idle()}
 }
 func idle() int {
 	d, e := (platform.Power{}).Idle()

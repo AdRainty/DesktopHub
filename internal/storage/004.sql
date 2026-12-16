@@ -1,0 +1,3 @@
+CREATE TABLE files(key TEXT PRIMARY KEY, path TEXT NOT NULL, name TEXT NOT NULL, ext TEXT NOT NULL, folder INTEGER NOT NULL, bytes INTEGER NOT NULL, modified INTEGER NOT NULL, phonetic TEXT NOT NULL) WITHOUT ROWID;
+CREATE INDEX by_extension ON files(ext);
+CREATE INDEX by_name ON files(name);

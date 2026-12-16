@@ -134,6 +134,9 @@ func (s *Shell) loop(ready chan error) {
 			win.PostQuitMessage(0)
 		default:
 			if s.Message != nil && s.Message(h, msg, w, l) {
+				if msg == win.WM_COPYDATA {
+					return 1
+				}
 				return 0
 			}
 			return win.DefWindowProc(h, msg, w, l)

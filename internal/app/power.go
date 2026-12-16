@@ -26,6 +26,8 @@ func (h *Hub) initPower() error {
 }
 func (h *Hub) message(_ win.HWND, m uint32, w, l uintptr) bool {
 	switch m {
+	case win.WM_COPYDATA:
+		return h.files.ipc.Receive(w, l)
 	case win.WM_HOTKEY:
 		if h.quick.window != nil {
 			h.quick.window.Toggle()
