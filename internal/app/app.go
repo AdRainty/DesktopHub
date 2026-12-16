@@ -8,14 +8,16 @@ import (
 	platform "desktophub/internal/platform/windows"
 	"desktophub/internal/scheduler"
 	"desktophub/internal/storage"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
-	"log/slog"
+
+	"desktophub/internal/panel"
 	"path/filepath"
 	"sync"
 	"time"
 )
 
 type Hub struct {
+	panel               panel.Owner
+	autostart           bool
 	files               fileService
 	ready               chan struct{}
 	quick               shortcuts
@@ -47,31 +49,72 @@ func New(root, name string, dry, portable bool) (*Hub, error) {
 	if err != nil {
 		return nil, err
 	}
+	h.panel.Dispatch = h.dispatch
+	if dry {
+		h.panel.Args = append(h.panel.Args, "--dry-run")
+	}
+	if portable {
+		h.panel.Args = append(h.panel.Args, "--portable")
+	}
 	h.shell = &platform.Shell{Name: name, Menu: h.menu, Action: h.action}
 	h.changed = make(chan struct{}, 1)
 	if err = h.initPower(); err != nil {
 		h.db.Close()
 		return nil, err
 	}
+	if h.warning != "" {
+		if err = h.planner.Authorize(false); err != nil {
+			h.db.Close()
+			return nil, err
+		}
+	}
 	return h, nil
 }
-func (h *Hub) Start(ctx context.Context) {
+func (h *Hub) Run(ctx context.Context, background, exitWithUI bool) error {
+	defer h.Stop()
+	h.panel.OnExit = func(err error) {
+		if err != nil {
+			h.db.Record("界面已退出", err.Error())
+		}
+		if exitWithUI {
+			h.cancel()
+		}
+	}
+	if err := h.start(ctx); err != nil {
+		return err
+	}
+	if !background {
+		if e := h.panel.Show("home"); e != nil {
+			return e
+		}
+	}
+	<-h.ctx.Done()
+	return nil
+}
+func (h *Hub) start(ctx context.Context) error {
 	defer close(h.ready)
 	h.ctx, h.cancel = context.WithCancel(ctx)
 	if e := h.shell.Start(); e != nil {
-		platform.Alert(e.Error())
-		runtime.Quit(ctx)
-		return
+		return e
+	}
+	if !h.dry {
+		enabled, err := platform.Startup(h.portable, nil)
+		h.autostart = enabled
+		if err != nil {
+			h.db.Record("读取登录启动", err.Error())
+		}
 	}
 	h.startIndex()
 	h.startLauncher()
 	h.startPower()
 	h.db.Record("程序启动", "Windows amd64")
-	h.bus.On("config", func(any) { runtime.EventsEmit(h.ctx, "refresh") })
+	h.bus.On("config", func(any) { h.panel.Refresh() })
+	return nil
 }
-func (h *Hub) Stop(context.Context) {
+func (h *Hub) Stop() {
 	if h.cancel != nil {
 		h.cancel()
+		h.panel.Close()
 		h.files.index.Close()
 		h.wg.Wait()
 		platform.SessionEvents(h.shell.Handle, false)
@@ -92,6 +135,10 @@ func (h *Hub) menu() []platform.Action {
 	return append(items, platform.Action{Title: "通用设置", ID: "settings"}, platform.Action{Title: "退出", ID: "quit"})
 }
 func (h *Hub) action(id string) {
+	<-h.ready
+	if h.ctx.Err() != nil {
+		return
+	}
 	if id == "quick" {
 		h.Binding().Quick()
 		return
@@ -113,12 +160,12 @@ func (h *Hub) action(id string) {
 		return
 	}
 	if id == "quit" {
-		runtime.Quit(h.ctx)
+		h.cancel()
 		return
 	}
-	runtime.WindowUnminimise(h.ctx)
-	runtime.WindowShow(h.ctx)
-	runtime.EventsEmit(h.ctx, "page", id)
+	if err := h.panel.Show(id); err != nil {
+		platform.Alert(err.Error())
+	}
 }
 func (h *Hub) save(c config.Settings) error {
 	if err := config.Save(h.path, c); err != nil {
@@ -142,7 +189,7 @@ func (a *API) State() map[string]any {
 	h := a.h
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return map[string]any{"files": h.indexState(), "quick": h.quickState(), "cfg": h.cfg, "root": h.root, "dry": h.dry, "portable": h.portable, "warning": h.warning, "memory": platform.WorkingSet(), "plan": h.planner.State(time.Now()), "power": h.power.Status, "idle": idle()}
+	return map[string]any{"autostart": h.autostart, "files": h.indexState(), "quick": h.quickState(), "cfg": h.cfg, "root": h.root, "dry": h.dry, "portable": h.portable, "warning": h.warning, "memory": platform.WorkingSet(), "plan": h.planner.State(time.Now()), "power": h.power.Status, "idle": idle()}
 }
 func idle() int {
 	d, e := (platform.Power{}).Idle()
@@ -152,4 +199,3 @@ func idle() int {
 	return int(d.Seconds())
 }
 func (a *API) History() []storage.Entry { return a.h.db.History() }
-func (a *API) Ready()                   { slog.Info("界面已就绪") }

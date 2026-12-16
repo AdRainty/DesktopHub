@@ -1,0 +1,21 @@
+{
+  "Theme": "system",
+  "Hotkey": "Alt+Space",
+  "Schedule": {
+    "Enabled": true,
+    "CatchUp": false,
+    "Daily": "20:00",
+    "Weekly": ["", "", "", "", "", "", ""],
+    "Reminders": [10, 5, 1]
+  },
+  "Power": {"Enabled": false, "Mode": "auto", "Interval": 60},
+  "Index": {
+    "Backend": "auto",
+    "Roots": [],
+    "Exclude": ["node_modules", ".git", "AppData", "$RECYCLE.BIN"],
+    "Extensions": [],
+    "Hidden": false,
+    "Paused": false,
+    "Rate": 1200
+  }
+}

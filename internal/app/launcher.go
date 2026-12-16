@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"github.com/google/uuid"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -53,6 +55,23 @@ func (h *Hub) startLauncher() {
 	}
 	h.Binding().Rescan()
 }
+
+// Release COM, shell extensions and temporary registry enumeration resources at the end of each scan.
+func discover(ctx context.Context) (platform.Inventory, error) {
+	var v platform.Inventory
+	exe, e := os.Executable()
+	if e != nil {
+		return v, e
+	}
+	sub, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	raw, e := exec.CommandContext(sub, exe, "--inventory").Output()
+	if e != nil {
+		return v, e
+	}
+	e = json.Unmarshal(raw, &v)
+	return v, e
+}
 func (a *API) Rescan() {
 	h := a.h
 	s := &h.quick
@@ -65,7 +84,15 @@ func (a *API) Rescan() {
 	h.wg.Add(1)
 	go func() {
 		defer h.wg.Done()
-		v := platform.Discover(h.ctx)
+		v, scanErr := discover(h.ctx)
+		if scanErr != nil {
+			h.db.Record("应用扫描失败", scanErr.Error())
+			s.mu.Lock()
+			s.scanning = false
+			s.mu.Unlock()
+			h.panel.Refresh()
+			return
+		}
 		s.mu.Lock()
 		s.inventory = v
 		err := h.reload()
@@ -76,7 +103,7 @@ func (a *API) Rescan() {
 		}
 		h.db.Record("应用扫描", fmt.Sprintf("共 %d 条，其中 %d 条仅登记", len(v.Apps), v.Only))
 		h.bus.Publish("search", len(v.Apps))
-		runtime.EventsEmit(h.ctx, "refresh")
+		h.panel.Refresh()
 	}()
 }
 func (h *Hub) reload() error {
@@ -176,18 +203,20 @@ func (a *API) DeleteShortcut(id string) error {
 	}
 	return h.reload()
 }
+func (a *API) ClearUsage() error {
+	h := a.h
+	h.quick.mu.Lock()
+	defer h.quick.mu.Unlock()
+	if _, err := h.db.Exec("DELETE FROM usage"); err != nil {
+		return err
+	}
+	return h.reload()
+}
 func (a *API) Shortcuts() map[string]any {
 	s := &a.h.quick
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return map[string]any{"inventory": s.inventory, "custom": s.custom}
-}
-func (a *API) Pick(folder bool) (string, error) {
-	options := runtime.OpenDialogOptions{Title: "选择本机目标"}
-	if folder {
-		return runtime.OpenDirectoryDialog(a.h.ctx, options)
-	}
-	return runtime.OpenFileDialog(a.h.ctx, options)
 }
 func (a *API) Hotkey(key string) error {
 	h := a.h
@@ -224,7 +253,7 @@ func (a *API) Open(id string) error {
 }
 func (h *Hub) execute(v search.Item, mode string) error {
 	if mode == "copy" {
-		return runtime.ClipboardSetText(h.ctx, v.Target)
+		return h.shell.Copy(v.Target)
 	}
 	if mode == "folder" {
 		if !platform.Local(v.Target) {
@@ -288,7 +317,7 @@ func (h *Hub) recordUse(v search.Item) error {
 			return err
 		}
 	}
-	runtime.EventsEmit(h.ctx, "refresh")
+	h.panel.Refresh()
 	return nil
 }
 func (h *Hub) quickState() map[string]any {

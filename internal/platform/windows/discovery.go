@@ -192,10 +192,19 @@ func Reparse(p string) bool {
 
 var appID = regexp.MustCompile(`^[a-zA-Z0-9._-]+![a-zA-Z0-9._-]+$`)
 
+// CoInitializeEx returns S_FALSE (1) on a thread already initialized for STA.
+// go-ole wraps this success code in OleError; it still requires CoUninitialize.
+func initSTA() error {
+	e := ole.CoInitializeEx(0, ole.COINIT_APARTMENTTHREADED)
+	if code, ok := e.(*ole.OleError); ok && code.Code() == 1 {
+		return nil
+	}
+	return e
+}
 func storeApps(ctx context.Context, add func(string, string)) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if err := ole.CoInitializeEx(0, ole.COINIT_APARTMENTTHREADED); err != nil {
+	if err := initSTA(); err != nil {
 		slog.Warn("com", "err", err)
 		return
 	}

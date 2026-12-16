@@ -6,7 +6,7 @@ import (
 	"desktophub/internal/search/nativeindex"
 	"desktophub/internal/search/provider"
 	"errors"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+
 	"os"
 	"path/filepath"
 	"reflect"
@@ -29,7 +29,7 @@ func (h *Hub) startIndex() {
 			h.bus.Publish("index", nil)
 		}
 	}
-	h.bus.On("index", func(any) { runtime.EventsEmit(h.ctx, "refresh") })
+	h.bus.On("index", func(any) { h.panel.Refresh() })
 	f.engine.Native = &f.index
 	f.engine.Everything = &f.ipc
 	h.quick.catalog.Files = &f.engine

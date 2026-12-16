@@ -41,6 +41,9 @@ func Validate(v search.Item) error {
 				return errors.New("工作目录不可用")
 			}
 		}
+		if v.Kind == "文件夹" && !f.IsDir() || v.Kind == "文件" && f.IsDir() {
+			return errors.New("目标类型与文件系统不匹配")
+		}
 		if v.Kind == "应用" && (f.IsDir() || !strings.EqualFold(filepath.Ext(v.Target), ".exe") && !strings.EqualFold(filepath.Ext(v.Target), ".lnk")) {
 			return errors.New("应用仅支持 exe 和 lnk")
 		}
@@ -62,7 +65,7 @@ func Launch(v search.Item) error {
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if ole.CoInitializeEx(0, ole.COINIT_APARTMENTTHREADED) == nil {
+	if initSTA() == nil {
 		defer ole.CoUninitialize()
 	}
 	var args, dir *uint16

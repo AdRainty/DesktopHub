@@ -36,7 +36,7 @@ type Settings struct {
 }
 
 func Default() Settings {
-	return Settings{Theme: "system", Hotkey: "Alt+Space", Schedule: Schedule{Enabled: true, Daily: "20:00", Reminders: []int{10, 5, 1}}, Power: Power{Mode: "auto", Interval: 60}, Index: Index{Backend: "auto", Exclude: []string{"node_modules", ".git", "AppData", "$RECYCLE.BIN"}, Rate: 1200}}
+	return Settings{Theme: "system", Hotkey: "Alt+Space", Schedule: Schedule{Enabled: true, Daily: "20:00", Reminders: []int{10, 5, 1}}, Power: Power{Mode: "auto", Interval: 60}, Index: Index{Backend: "auto", Roots: []string{}, Extensions: []string{}, Exclude: []string{"node_modules", ".git", "AppData", "$RECYCLE.BIN"}, Rate: 1200}}
 }
 func ValidTime(s string) bool { _, err := time.Parse("15:04", s); return len(s) == 5 && err == nil }
 func (s Settings) Validate() error {
@@ -58,6 +58,9 @@ func (s Settings) Validate() error {
 	}
 	if !slices.Contains([]string{"auto", "system", "input"}, s.Power.Mode) || s.Power.Interval < 15 || s.Power.Interval > 3600 {
 		return errors.New("保活模式无效或间隔超出 15 到 3600 秒")
+	}
+	if len(s.Index.Roots) > 64 || len(s.Index.Exclude) > 1024 || len(s.Index.Extensions) > 1024 {
+		return errors.New("索引范围过大")
 	}
 	if !slices.Contains([]string{"auto", "native", "everything"}, s.Index.Backend) || s.Index.Rate < 50 || s.Index.Rate > 50000 {
 		return errors.New("索引后端或限速无效")

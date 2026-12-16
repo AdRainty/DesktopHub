@@ -217,7 +217,7 @@ func (e *Engine) Tick(now time.Time) error {
 	last := e.last
 	e.last = now
 	if !e.pending.IsZero() {
-		if now.Sub(e.pending) > 90*time.Second {
+		if now.Sub(e.pending) > 90*time.Second || now.Before(e.pending) {
 			e.Cancel("系统仍在运行，关机可能已取消或受阻")
 		}
 		return nil
@@ -285,7 +285,11 @@ func (e *Engine) Run(now time.Time, reason string) error {
 	e.pending = now
 	e.Bus.Publish("shutdown", nil)
 	e.Record("准备关机", reason)
-	if _, err := e.DB.Exec("PRAGMA wal_checkpoint(FULL)"); err != nil {
+	var busy, logFrames, flushed int
+	if err := e.DB.QueryRow("PRAGMA wal_checkpoint(FULL)").Scan(&busy, &logFrames, &flushed); err != nil || busy != 0 {
+		if err == nil {
+			err = errors.New("数据库忙，已停止关机")
+		}
 		e.Cancel(err.Error())
 		return err
 	}

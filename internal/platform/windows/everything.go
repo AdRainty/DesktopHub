@@ -90,6 +90,9 @@ func (e *Everything) Query(ctx context.Context, raw string, limit int) ([]search
 	if h == 0 {
 		return nil, errors.New("Everything 未运行")
 	}
+	return e.query(ctx, h, raw, limit)
+}
+func (e *Everything) query(ctx context.Context, h win.HWND, raw string, limit int) ([]search.Item, error) {
 	q := search.Parse(raw)
 	text := ""
 	if q.Ext != "" {

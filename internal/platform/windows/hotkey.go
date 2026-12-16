@@ -8,6 +8,7 @@ import (
 	"strings"
 )
 
+func CheckHotkey(key string) error { _, _, e := parseKey(key); return e }
 func parseKey(raw string) (uintptr, uintptr, error) {
 	parts := strings.Split(strings.ToUpper(strings.TrimSpace(raw)), "+")
 	var mods, key uintptr

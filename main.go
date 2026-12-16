@@ -4,15 +4,16 @@ import (
 	"context"
 	"desktophub/internal/app"
 	"desktophub/internal/config"
+	"desktophub/internal/panel"
 	platform "desktophub/internal/platform/windows"
 	"desktophub/internal/storage"
 	"embed"
+	"encoding/json"
 	"flag"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -21,6 +22,8 @@ import (
 
 //go:embed all:frontend/dist
 var assets embed.FS
+
+var testReady func(context.Context, string, string)
 
 func main() {
 	if e := run(); e != nil {
@@ -31,7 +34,16 @@ func run() error {
 	portable := flag.Bool("portable", false, "store under data")
 	dry := flag.Bool("dry-run", false, "isolated simulation")
 	smoke := flag.Duration("smoke", 0, "isolated simulation with automatic exit")
+	background := flag.Bool("background", false, "start in tray")
+	inventory := flag.Bool("inventory", false, "internal application catalog worker")
+	child := flag.Bool("panel", false, "internal UI")
 	flag.Parse()
+	if *inventory {
+		return json.NewEncoder(os.Stdout).Encode(platform.Discover(context.Background()))
+	}
+	if testReady != nil {
+		*smoke = 35 * time.Second
+	}
 	if *smoke > 0 {
 		*dry = true
 	}
@@ -51,6 +63,19 @@ func run() error {
 		dir = filepath.Join(filepath.Dir(exe), "simulation")
 		name += "_Dry"
 	}
+	if *child {
+		client := &panel.Client{}
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&storage.Log{Path: filepath.Join(dir, "ui.log")}, nil)))
+		return wails.Run(&options.App{EnableFraudulentWebsiteDetection: true, Title: "Desktop Hub", Width: 1060, Height: 738, MinWidth: 780, MinHeight: 560,
+			AssetServer: &assetserver.Options{Assets: assets}, OnStartup: client.Start, Bind: []interface{}{client},
+			OnDomReady: func(ctx context.Context) {
+				slog.Info("WebView2 就绪")
+				if testReady != nil {
+					testReady(ctx, dir, name)
+				}
+			},
+			Windows: &windows.Options{WebviewUserDataPath: filepath.Join(dir, "WebView2"), WindowClassName: name + "Main"}})
+	}
 	closeInstance, e := platform.Instance(name)
 	if e != nil || closeInstance == nil {
 		return e
@@ -64,13 +89,11 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	return wails.Run(&options.App{StartHidden: *smoke > 0, Title: "Desktop Hub", Width: 1060, Height: 738, MinWidth: 780, MinHeight: 560,
-		AssetServer: &assetserver.Options{Assets: assets}, HideWindowOnClose: true, OnStartup: func(ctx context.Context) {
-			h.Start(ctx)
-			if *smoke > 0 {
-				time.AfterFunc(*smoke, func() { runtime.Quit(ctx) })
-			}
-		}, OnShutdown: h.Stop, Bind: []interface{}{h.Binding()},
-		OnDomReady: func(ctx context.Context) { slog.Info("WebView2 就绪") },
-		Windows:    &windows.Options{WebviewUserDataPath: filepath.Join(dir, "WebView2"), WindowClassName: name + "Main"}})
+	ctx := context.Background()
+	if *smoke > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, *smoke)
+		defer cancel()
+	}
+	return h.Run(ctx, *background, testReady != nil)
 }

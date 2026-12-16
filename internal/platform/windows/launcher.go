@@ -30,6 +30,7 @@ type Launcher struct {
 	query                       string
 	current, offset             int
 	expanded, ime, loading      bool
+	queued                      string
 	cancel                      context.CancelFunc
 	batch                       int
 	fonts                       [5]win.HFONT
@@ -69,6 +70,7 @@ func (l *Launcher) Close() {
 	l.Hotkey.Close()
 	if l.hwnd != 0 {
 		win.DestroyWindow(l.hwnd)
+		unregister(str(l.Shell.Name+"Quick"), win.GetModuleHandle(nil))
 		l.hwnd = 0
 	}
 	l.cleanup()
@@ -188,6 +190,7 @@ func (l *Launcher) update(q string) {
 		l.cancel()
 	}
 	l.query = q
+	l.queued = ""
 	l.current = 0
 	l.offset = 0
 	l.expanded = false
@@ -220,6 +223,11 @@ func (l *Launcher) update(q string) {
 			l.items = found
 			l.loading = false
 			l.layout()
+			if l.queued != "" {
+				mode := l.queued
+				l.queued = ""
+				l.run(mode)
+			}
 		})
 	}()
 }
@@ -244,6 +252,10 @@ func (l *Launcher) choose(i int) {
 	l.repaint()
 }
 func (l *Launcher) run(mode string) {
+	if l.loading {
+		l.queued = mode
+		return
+	}
 	if l.current >= len(l.items) {
 		return
 	}
@@ -396,7 +408,7 @@ func (l *Launcher) proc(h win.HWND, m uint32, w, p uintptr) uintptr {
 }
 func detail(v search.Item) string {
 	if v.IsFile() && v.Modified > 0 {
-		return fmt.Sprintf("%s   ·   %.1f KB   ·   %s", v.Target, float64(v.Size)/1024, time.Unix(v.Modified, 0).Format("2006-01-02 15:04"))
+		return fmt.Sprintf("%.1f KiB  ·  %s  ·  %s", float64(v.Size)/1024, time.Unix(v.Modified, 0).Format("2006-01-02 15:04"), v.Target)
 	}
 	if v.Kind == "命令" {
 		return v.Alias

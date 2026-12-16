@@ -149,7 +149,7 @@ func (s *Shell) loop(ready chan error) {
 		ready <- errors.New("注册消息窗口失败")
 		return
 	}
-	defer win.UnregisterClass(wc.LpszClassName)
+	defer unregister(wc.LpszClassName, instance)
 	s.Handle = win.CreateWindowEx(win.WS_EX_TOOLWINDOW, wc.LpszClassName, str("Hub host"), 0, 0, 0, 0, 0, 0, 0, instance, nil)
 	if s.Handle == 0 {
 		ready <- errors.New("创建消息窗口失败")
@@ -162,11 +162,19 @@ func (s *Shell) loop(ready chan error) {
 		return
 	}
 	ready <- nil
+	// GetMessage may dispatch synchronous sent messages before returning a posted message.
+	// Pin the output buffer across nested Go callbacks and stack growth.
 	var msg win.MSG
+	var pin runtime.Pinner
+	pin.Pin(&msg)
+	defer pin.Unpin()
 	for win.GetMessage(&msg, 0, 0, 0) > 0 {
 		win.TranslateMessage(&msg)
 		win.DispatchMessage(&msg)
 	}
+}
+func unregister(name *uint16, instance win.HINSTANCE) {
+	user.NewProc("UnregisterClassW").Call(uintptr(unsafe.Pointer(name)), uintptr(instance))
 }
 func WorkingSet() uint64 {
 	var info struct {

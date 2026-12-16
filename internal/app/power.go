@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/lxn/win"
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+
 	"time"
 )
 
@@ -29,6 +29,11 @@ func (h *Hub) message(_ win.HWND, m uint32, w, l uintptr) bool {
 	case win.WM_COPYDATA:
 		return h.files.ipc.Receive(w, l)
 	case win.WM_HOTKEY:
+		select {
+		case <-h.ready:
+		default:
+			return false
+		}
 		if h.quick.window != nil {
 			h.quick.window.Toggle()
 		}
@@ -60,10 +65,10 @@ func (h *Hub) startPower() {
 	if !platform.SessionEvents(h.shell.Handle, true) {
 		h.db.Record("会话通知不可用", "将定期复核")
 	}
-	h.bus.On("plan", func(any) { h.wake(); runtime.EventsEmit(h.ctx, "refresh") })
-	h.bus.On("reminder", func(any) { runtime.EventsEmit(h.ctx, "refresh"); go h.action("schedule") })
-	h.bus.On("failed", func(v any) { go platform.Alert(v.(string)); runtime.EventsEmit(h.ctx, "refresh") })
-	h.bus.On("keepalive", func(v any) { h.db.Record("保活", v.(string)); runtime.EventsEmit(h.ctx, "refresh") })
+	h.bus.On("plan", func(any) { h.wake(); h.panel.Refresh() })
+	h.bus.On("reminder", func(any) { h.panel.Refresh(); go h.action("schedule") })
+	h.bus.On("failed", func(v any) { go platform.Alert(v.(string)); h.panel.Refresh() })
+	h.bus.On("keepalive", func(v any) { h.db.Record("保活", v.(string)); h.panel.Refresh() })
 	h.mu.Lock()
 	h.power.Configure(h.cfg.Power)
 	h.mu.Unlock()

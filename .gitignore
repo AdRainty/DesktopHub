@@ -1,6 +1,8 @@
 /.cache/
 /out/
 /data/
+/simulation/
+/simulation-files/
 *.syso
 /frontend/node_modules/
 /frontend/dist/
