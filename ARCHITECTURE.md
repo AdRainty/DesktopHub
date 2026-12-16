@@ -31,10 +31,16 @@
 
 `internal/search/nativeindex` 在每个根目录使用一个递归异步 ReadDirectoryChangesW 句柄，按 220 毫秒窗口聚合，文件夹新增递归补扫，删除按路径边界移除。溢出和定期六小时校验会重新扫描；按批次限速、增量写入、使用临时已见集合删除失效记录。取消时发信号，取消并排空重叠 I/O 后再关句柄。目录项只记录路径、文件名、扩展名、大小、时间和派生拼音。
 
+## 应用、文件与网站图标
+
+`internal/platform/windows/icons.go` 为启动器和设置面板提供共享缓存，最多 192 项，按最近使用情况淘汰，关闭时释放 HICON。后台队列分别处理 Shell 和网站请求。Windows 应用列表地址先用 [SHParseDisplayName](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shparsedisplayname) 获取 PIDL，再用 [SHGetFileInfoW](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shgetfileinfow) 取图标。文件和目录使用实际本机路径。主窗口仅提交已有的快捷项 ID，接收重新编码的透明 PNG，外部图片不会直接加载进 WebView2。
+
+`internal/favicon` 对已保存网址使用根路径 `/favicon.ico` 或用户指定的图标链接。只接受公开 HTTP(S) 默认端口，限制目标地址及重定向，不带 Cookies，五秒超时。解码前限制体积和尺寸，缓存文件名为请求地址的 SHA-256，内容为最长边 64 像素的重新编码 PNG。七天后按需刷新，离线仍使用旧图。
+
 ## 边界与持久化
 
 - `internal/platform/windows` 锁定原生窗口消息线程。窗口类和钩子在原生线程管理。托盘处理 Explorer 重启广播。应用不注入 Explorer。
 - `internal/config` 校验配置，同目录写入临时文件、同步和替换；配置异常只以暂停状态恢复。
 - `internal/storage` 按文件名顺序应用内嵌 SQL 迁移，事务维护 user_version。WAL、忙等待和单数据库连接用于控制写入竞争。明确的 JSON 备份只含用户可迁移数据，恢复在单个事务内完成。
-- 默认完全本地。界面资源均在 EXE 内。除用户主动打开的目标外，无应用自建的外部请求。Windows 和 WebView2 自身的系统行为受宿主设置管理。
+- 界面资源均在 EXE 内。仅对用户保存的网址按需获取图标，可关闭外部图标请求。没有遥测、索引上传或第三方图标代理。Windows 和 WebView2 自身的系统行为受宿主设置管理。
 - 本版暂缓 3.5 与 3.6，未引入桌面操作或密码处理代码。

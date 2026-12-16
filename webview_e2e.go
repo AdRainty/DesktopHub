@@ -16,9 +16,15 @@ import (
 //go:embed tests/webview.js
 var checks string
 
+//go:embed build/windows/hub.ico
+var testSiteIcon []byte
+
 func init() {
 	testReady = func(ctx context.Context, root, name string) {
 		dir := filepath.Dir(root)
+		if err := os.WriteFile(filepath.Join(root, "test-site.ico"), testSiteIcon, 0600); err != nil {
+			slog.Error("test icon", "error", err)
+		}
 		runtime.EventsOn(ctx, "test-report", func(data ...interface{}) {
 			if len(data) == 0 {
 				return

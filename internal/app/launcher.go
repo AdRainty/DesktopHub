@@ -43,6 +43,9 @@ func (h *Hub) startLauncher() {
 			platform.Alert(e.Error())
 		}
 	}}
+	s.window.IconDir = filepath.Join(h.root, "site-icons")
+	s.window.WebsiteIcons = h.cfg.WebsiteIcons
+	s.window.IconsChanged = h.panel.IconsChanged
 	err = h.shell.Call(func() error {
 		if e := s.window.Init(); e != nil {
 			return e
@@ -168,6 +171,7 @@ func (a *API) SaveShortcut(v search.Item) error {
 	defer s.mu.Unlock()
 	v.Name = strings.TrimSpace(v.Name)
 	v.Target = strings.TrimSpace(v.Target)
+	v.Icon = strings.TrimSpace(v.Icon)
 	v.Source = "自定义"
 	v.Last = 0
 	v.Hits = 0
@@ -177,6 +181,9 @@ func (a *API) SaveShortcut(v search.Item) error {
 		return errors.New("无效标识")
 	}
 	if err := platform.Validate(v); err != nil {
+		return err
+	}
+	if err := platform.ValidateIcon(v); err != nil {
 		return err
 	}
 	raw, e := json.Marshal(v)
@@ -250,6 +257,33 @@ func (a *API) Hotkey(key string) error {
 	return err
 }
 func (a *API) Quick() { h := a.h; h.shell.Do(func() { h.quick.window.Toggle() }) }
+
+func (a *API) WebsiteIcons(enabled bool) error {
+	h := a.h
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.cfg
+	c.WebsiteIcons = enabled
+	return h.save(c)
+}
+
+// Only return icons for IDs in the catalog. The WebView cannot ask this
+// endpoint to fetch an arbitrary URL or read an arbitrary local file.
+func (a *API) ShortcutIcons(ids []string) map[string]platform.IconView {
+	out := make(map[string]platform.IconView)
+	s := &a.h.quick
+	if s.window == nil || s.window.Icons == nil {
+		return out
+	}
+	for _, id := range ids {
+		if v, ok := s.catalog.Lookup(id); ok {
+			if icon := s.window.Icons.View(v); icon.Data != "" {
+				out[id] = icon
+			}
+		}
+	}
+	return out
+}
 func (a *API) Open(id string) error {
 	v, ok := a.h.quick.catalog.Lookup(id)
 	if !ok {

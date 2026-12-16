@@ -126,12 +126,14 @@ func (o *Owner) Show(page string) error {
 	return nil
 }
 func encode(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
-func (o *Owner) Refresh() {
+func (o *Owner) Refresh()          { o.signal("refresh") }
+func (o *Owner) IconsChanged()     { o.signal("icons") }
+func (o *Owner) signal(name string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if s := o.active; s != nil {
 		select {
-		case s.out <- Message{Name: "refresh"}:
+		case s.out <- Message{Name: name}:
 		default:
 		}
 	}

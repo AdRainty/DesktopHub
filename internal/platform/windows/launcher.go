@@ -8,8 +8,6 @@ import (
 	"github.com/lxn/win"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
-	"path/filepath"
-	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -34,13 +32,15 @@ type Launcher struct {
 	cancel                      context.CancelFunc
 	batch                       int
 	fonts                       [5]win.HFONT
-	icons                       map[string]win.HICON
+	Icons                       *IconCache
+	IconDir                     string
+	WebsiteIcons                bool
+	IconsChanged                func()
 	brush                       win.HBRUSH
 	bg, ink, muted, sel, accent win.COLORREF
 }
 
 func (l *Launcher) Init() error {
-	l.icons = map[string]win.HICON{}
 	inst := win.GetModuleHandle(nil)
 	wc := win.WNDCLASSEX{LpszClassName: str(l.Shell.Name + "Quick"), HInstance: inst, Style: 0x20000, HCursor: systemCursor(win.IDC_ARROW), LpfnWndProc: syscall.NewCallback(l.proc)}
 	wc.CbSize = uint32(unsafe.Sizeof(wc))
@@ -61,6 +61,13 @@ func (l *Launcher) Init() error {
 		return errors.New("搜索框初始化失败")
 	}
 	l.setStyle(96)
+	window := l.hwnd
+	l.Icons = newIcons(l.Ctx, l.IconDir, l.WebsiteIcons, func() {
+		win.InvalidateRect(window, nil, false)
+		if l.IconsChanged != nil {
+			l.IconsChanged()
+		}
+	})
 	return nil
 }
 func (l *Launcher) Close() {
@@ -68,17 +75,15 @@ func (l *Launcher) Close() {
 		l.cancel()
 	}
 	l.Hotkey.Close()
+	if l.Icons != nil {
+		l.Icons.close()
+	}
 	if l.hwnd != 0 {
 		win.DestroyWindow(l.hwnd)
 		unregister(str(l.Shell.Name+"Quick"), win.GetModuleHandle(nil))
 		l.hwnd = 0
 	}
 	l.cleanup()
-	for _, i := range l.icons {
-		if i != 0 {
-			win.DestroyIcon(i)
-		}
-	}
 }
 func (l *Launcher) cleanup() {
 	for _, f := range l.fonts {
@@ -412,6 +417,9 @@ func (l *Launcher) proc(h win.HWND, m uint32, w, p uintptr) uintptr {
 	return win.DefWindowProc(h, m, w, p)
 }
 func detail(v search.Item) string {
+	if v.Kind == "文件夹" && v.Modified > 0 {
+		return fmt.Sprintf("文件夹  ·  %s  ·  %s", time.Unix(v.Modified, 0).Format("2006-01-02 15:04"), v.Target)
+	}
 	if v.IsFile() && v.Modified > 0 {
 		return fmt.Sprintf("%.1f KiB  ·  %s  ·  %s", float64(v.Size)/1024, time.Unix(v.Modified, 0).Format("2006-01-02 15:04"), v.Target)
 	}
@@ -419,16 +427,4 @@ func detail(v search.Item) string {
 		return v.Alias
 	}
 	return v.Target
-}
-func iconPath(v search.Item) string {
-	if v.Icon != "" && Local(v.Icon) {
-		return v.Icon
-	}
-	if v.Kind == "应用" && Local(v.Target) {
-		return v.Target
-	}
-	if v.IsFile() {
-		return strings.ToLower(filepath.Ext(v.Target))
-	}
-	return ""
 }

@@ -31,6 +31,12 @@ func (h *Hub) dispatch(method string, args []json.RawMessage) (any, error) {
 		return api.History(), nil
 	case "Shortcuts":
 		return api.Shortcuts(), nil
+	case "ShortcutIcons":
+		var ids []string
+		if !decode(&ids) || len(ids) > 128 {
+			return nil, invalid
+		}
+		return api.ShortcutIcons(ids), nil
 	case "ClearUsage":
 		return nil, api.ClearUsage()
 	case "Quick":
@@ -55,10 +61,13 @@ func (h *Hub) dispatch(method string, args []json.RawMessage) (any, error) {
 			return nil, invalid
 		}
 		return nil, map[string]func(string) error{"Theme": api.Theme, "DeleteShortcut": api.DeleteShortcut, "Open": api.Open, "Hotkey": api.Hotkey, "FileQuery": api.FileQuery}[method](s)
-	case "Startup":
+	case "Startup", "WebsiteIcons":
 		var v bool
 		if !decode(&v) {
 			return nil, invalid
+		}
+		if method == "WebsiteIcons" {
+			return nil, api.WebsiteIcons(v)
 		}
 		return nil, api.Startup(v)
 	case "Power":

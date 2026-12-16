@@ -18,7 +18,7 @@
 脚本显式指定 Windows amd64 和 CGO_ENABLED=0。依次执行 npm ci、tsc、Vite、资源编译、Go 测试、生产链接、许可收集和白名单打包。开发时可执行 `.\build.ps1 -SkipInstall -NoPackage`。构建使用 `desktop,production,wv2runtime.error`，缺少 WebView2 时不触发安装。未包含代码签名。输出如下。
 
 - `out/DesktopHub.exe` 标准模式单文件。
-- `out/DesktopHub-1.1.0-windows-amd64-portable.zip` 便携包，含便携标记、文档和配置样本。
+- `out/DesktopHub-1.1.1-windows-amd64-portable.zip` 便携包，含便携标记、文档和配置样本。
 - `out/THIRD_PARTY_NOTICES.txt` 与 `out/SHA256SUMS.txt`。
 
 构建前端前没有 `frontend/dist`，此时直接在根执行 `go build` 会缺少嵌入资源。请先运行构建脚本。本机 Go 工具链为 386，独立执行命令也需设置 GOARCH。
@@ -57,6 +57,14 @@ go test -run '^$' -bench BenchmarkSearch50K -benchtime=15x ./internal/search/nat
 ```
 
 WebView2 脚本会创建临时模拟目录并短暂显示界面，保存八页及深色、窄窗预览。只在 `e2e` 编译标签中启用内嵌页面验收。性能脚本使用生产 EXE，测量主进程及其窗口和 WebView2 后代进程，再次启动同一模拟实例验证唤回。请在无其他模拟实例的交互桌面顺序运行。
+
+### 快速访问图标验收
+
+默认测试使用内存响应、合成位图和本机项目图标，无需访问网站。交互式 Windows 可设置 `HUB_ICON_TEST` 指向独立的可写测试目录，设置 `HUB_TEST_APP_ID` 为已安装商店应用的 AUMID，再运行以下命令。测试会在该目录写入示例文件与测试窗口截图。可选的 `HUB_PUBLIC_ICON` 用于显式指定 chatgpt.com 的公开图片地址，以测试图片下载、缓存和离线读取。
+
+```powershell
+go test -count=1 -run '^(TestShellIcons|TestLauncherIconWindow)$' ./internal/platform/windows
+```
 
 ### 截图与录屏验收
 

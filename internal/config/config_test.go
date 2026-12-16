@@ -36,6 +36,25 @@ func TestCaptureMigration(t *testing.T) {
 	}
 }
 
+func TestWebsiteIconSettingMigration(t *testing.T) {
+	c := Default()
+	c.Schedule.Enabled = false
+	raw, _ := json.Marshal(c)
+	var old map[string]json.RawMessage
+	json.Unmarshal(raw, &old)
+	delete(old, "WebsiteIcons")
+	raw, _ = json.Marshal(old)
+	next, err := Decode(raw)
+	if err != nil || !reflect.DeepEqual(next, c) {
+		t.Fatal("website icon migration", err)
+	}
+	c.WebsiteIcons = false
+	raw, _ = json.Marshal(c)
+	if next, err = Decode(raw); err != nil || next.WebsiteIcons {
+		t.Fatal("offline setting not preserved")
+	}
+}
+
 func TestDistributionDefaults(t *testing.T) {
 	s, e := Read(filepath.Join("..", "..", "config", "default.json"))
 	if e != nil || !reflect.DeepEqual(s, Default()) {

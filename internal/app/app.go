@@ -186,6 +186,9 @@ func (h *Hub) save(c config.Settings) error {
 		return err
 	}
 	h.cfg = c
+	if w := h.quick.window; w != nil && w.Icons != nil {
+		w.Icons.SetOnline(c.WebsiteIcons)
+	}
 	h.shell.Do(func() { h.quick.window.Theme = c.Theme })
 	h.bus.Publish("config", c)
 	return nil

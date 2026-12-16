@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { api, type Props, type Item } from "./api";
+import { api, host, type Props, type Item } from "./api";
 import {
   Search,
   Plus,
@@ -9,7 +9,107 @@ import {
   RefreshCw,
   Pencil,
   Trash2,
+  Globe,
+  FileText,
+  Folder,
+  AppWindow,
 } from "lucide-react";
+
+type IconView = { Data: string; Plate: string };
+type Icons = Record<string, IconView>;
+
+// Request only the entries on screen. Shell and network work stays in the
+// parent process, which signals when more icons become available.
+function useIcons(items: Item[], online: boolean) {
+  const [icons, update] = useState<Icons>({});
+  const signature = JSON.stringify(items.map((i) => [i.ID, i.Target, i.Icon]));
+  useEffect(() => {
+    const ids = new Set<string>();
+    let current = 0;
+    let timer: number;
+    function refresh() {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (!ids.size) return;
+        const seq = ++current;
+        api
+          .ShortcutIcons([...ids].slice(0, 128))
+          .then((data: Icons) => {
+            if (seq === current) update(data);
+          })
+          .catch(() => {});
+      }, 25);
+    }
+    const observer = new IntersectionObserver(
+      (changes) => {
+        for (const change of changes) {
+          const id = (change.target as HTMLElement).dataset.iconId!;
+          if (change.isIntersecting) ids.add(id);
+          else ids.delete(id);
+        }
+        refresh();
+      },
+      { root: document.querySelector("main"), rootMargin: "60px" },
+    );
+    document
+      .querySelectorAll("[data-icon-id]")
+      .forEach((el) => observer.observe(el));
+    const cancel = host.EventsOn("icons", refresh);
+    return () => {
+      current++;
+      observer.disconnect();
+      window.clearTimeout(timer);
+      cancel();
+    };
+  }, [signature, online]);
+  return icons;
+}
+
+function ShortcutIcon({
+  item,
+  icons,
+  index = 0,
+}: {
+  item: Item;
+  icons: Icons;
+  index?: number;
+}) {
+  const custom =
+    item.Icon && Array.from(item.Icon).length <= 2 ? item.Icon : "";
+  const image = custom ? undefined : icons[item.ID];
+  const Glyph =
+    item.Kind === "网址"
+      ? Globe
+      : item.Kind === "文件夹"
+        ? Folder
+        : item.Kind === "文件"
+          ? FileText
+          : AppWindow;
+  const colors = [
+    "#385cc6",
+    "#178273",
+    "#a14261",
+    "#b05e32",
+    "#584ebc",
+    "#3078a8",
+  ];
+  return (
+    <span
+      className={`shortcut-icon ${image?.Plate || ""}`}
+      data-icon-id={
+        item.Kind === "命令" || item.Kind === "仅登记" || custom
+          ? undefined
+          : item.ID
+      }
+      aria-hidden="true"
+      style={{
+        backgroundColor: image ? undefined : colors[index % colors.length],
+      }}
+    >
+      {image ? <img alt="" src={image.Data} /> : custom || <Glyph />}
+    </span>
+  );
+}
 const blank: Item = {
   ID: "",
   Name: "",
@@ -25,6 +125,7 @@ const blank: Item = {
 };
 export function Recents({ s, run }: Props) {
   const items = s.quick.recent;
+  const icons = useIcons(items, s.cfg.WebsiteIcons);
   return (
     <section>
       <div className="row between mb-3">
@@ -54,20 +155,7 @@ export function Recents({ s, run }: Props) {
               )
             }
           >
-            <span
-              style={{
-                background: [
-                  "#385cc6",
-                  "#178273",
-                  "#a14261",
-                  "#b05e32",
-                  "#584ebc",
-                  "#3078a8",
-                ][i % 6],
-              }}
-            >
-              {v.Icon && v.Icon.length <= 2 ? v.Icon : v.Name.slice(0, 1)}
-            </span>
+            <ShortcutIcon item={v} index={i} icons={icons} />
             <small>{v.Name}</small>
           </button>
         ))}
@@ -100,6 +188,11 @@ export function Shortcuts({ s, run }: Props) {
       i.Name.toLowerCase().includes(q.toLowerCase()),
   );
   const [count, more] = useState(30);
+  const visible = results.slice(0, count);
+  const icons = useIcons(
+    [...(entry ? [] : list?.custom || []), ...visible],
+    s.cfg.WebsiteIcons,
+  );
   function form(v: Item) {
     const field = (label: string, k: keyof Item, placeholder = "") => (
       <label>
@@ -169,9 +262,24 @@ export function Shortcuts({ s, run }: Props) {
           {field("关键词", "Keywords", "空格分隔")}
         </div>
         <div className="row">
-          {field("图标", "Icon", "一至两个字或本机图标路径")}
-          <button onClick={() => pick("Icon")}>浏览</button>
+          {field(
+            "图标",
+            "Icon",
+            v.Kind === "网址"
+              ? "默认 /favicon.ico，也可填图片链接、本机文件或文字"
+              : "留空跟随系统，或填本机图标路径、1 至 2 个字",
+          )}
+          <button onClick={() => pick("Icon")}>选择图标</button>
+          {v.Icon && (
+            <button onClick={() => set({ ...v, Icon: "" })}>恢复默认</button>
+          )}
         </div>
+        {v.Kind === "网址" && (
+          <p>
+            留空时只取网站根目录的 /favicon.ico，找不到时显示地球图标。可指定
+            ICO、PNG、JPEG 或 GIF，最大 1 MiB。请勿在链接中包含密钥。
+          </p>
+        )}
         <label>
           <input
             type="checkbox"
@@ -204,6 +312,7 @@ export function Shortcuts({ s, run }: Props) {
     const only = v.Kind === "仅登记";
     return (
       <div className="item" key={v.ID}>
+        <ShortcutIcon item={v} icons={icons} />
         <div>
           <b>
             {v.Pinned && <Pin />}
@@ -293,6 +402,17 @@ export function Shortcuts({ s, run }: Props) {
           可直接按下 Ctrl 或 Alt 组合，也可输入 Win+K 等组合。输入 file 或
           bookmark 后按空格限定范围。
         </p>
+        <label className="site-icons">
+          <input
+            type="checkbox"
+            checked={s.cfg.WebsiteIcons}
+            onChange={(e) => run(api.WebsiteIcons(e.target.checked))}
+          />
+          联网获取已收藏网址的图标
+        </label>
+        <p>
+          显示网址时按需获取，成功后缓存到本机。关闭后只用缓存、本机图标或默认图标。
+        </p>
       </section>
       {entry ? (
         form(entry)
@@ -347,7 +467,7 @@ export function Shortcuts({ s, run }: Props) {
           </select>
           <small>{results.length} 条</small>
         </div>
-        {results.slice(0, count).map((v) => row(v))}
+        {visible.map((v) => row(v))}
         {results.length > count && (
           <button className="link" onClick={() => more(count + 50)}>
             加载更多

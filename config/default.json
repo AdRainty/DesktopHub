@@ -1,6 +1,7 @@
 {
   "Theme": "system",
   "Hotkey": "Alt+Space",
+  "WebsiteIcons": true,
   "Capture": {
     "SnipKey": "Ctrl+Alt+S",
     "RecordKey": "Ctrl+Alt+F9",

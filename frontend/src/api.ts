@@ -76,6 +76,7 @@ export type State = {
     };
     Theme: string;
     Hotkey: string;
+    WebsiteIcons: boolean;
     Capture: CaptureOptions;
     Schedule: Schedule;
     Power: Power;

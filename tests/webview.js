@@ -67,6 +67,79 @@
       check(el.scrollWidth <= el.clientWidth + 1, title + " overflow");
       await snapshot("page" + index);
     }
+    const shortcutPage = pages.indexOf("快捷启动");
+    document.querySelectorAll("aside button")[shortcutPage].click();
+    await until(
+      () => document.querySelector(".site-icons input")?.checked,
+      "website icon setting",
+    );
+    document.querySelector(".site-icons input").click();
+    await until(
+      async () => !(await api.State()).cfg.WebsiteIcons,
+      "offline icons",
+    );
+    await until(
+      () => document.querySelector(".item [data-icon-id]"),
+      "app list",
+    );
+    document
+      .querySelector(".item [data-icon-id]")
+      .scrollIntoView({ block: "start" });
+    await until(
+      () =>
+        document.querySelector(".item .shortcut-icon img")?.naturalWidth > 0,
+      "application icons from native cache",
+    );
+    check(
+      Object.keys(await api.ShortcutIcons(["https://example.org/icon.png"]))
+        .length === 0,
+      "icon lookup must only accept known shortcut IDs",
+    );
+    const findButton = (label) =>
+      Array.from(document.querySelectorAll("main button")).find(
+        (b) => b.textContent.trim() === label,
+      );
+    const enter = (el, text) => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      ).set.call(el, text);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    findButton("新增").click();
+    await until(
+      () => document.querySelector(".editor select"),
+      "shortcut editor",
+    );
+    const type = document.querySelector(".editor select");
+    type.value = "文件夹";
+    type.dispatchEvent(new Event("change", { bubbles: true }));
+    await until(
+      () => !document.querySelector(".editor input[placeholder='仅限 EXE']"),
+      "folder editor",
+    );
+    enter(document.querySelector(".editor input"), "测试文件夹");
+    enter(
+      document.querySelector(".editor input[placeholder='本机绝对路径']"),
+      s.root,
+    );
+    document.querySelector(".editor input[type=checkbox]").click();
+    await delay(100);
+    document.querySelector(".editor .primary").click();
+    await until(
+      () => document.querySelector(".item b")?.innerText.includes("测试文件夹"),
+      "save folder shortcut",
+    );
+    const pinned = (await api.State()).quick.recent[0];
+    check(pinned.Name === "测试文件夹", "pin folder shortcut");
+    document.querySelector("aside button").click();
+    await until(
+      () =>
+        document.querySelector(`.tiles [data-icon-id="${pinned.ID}"] img`)
+          ?.naturalWidth > 0,
+      "pinned folder icon",
+    );
+    await api.DeleteShortcut(pinned.ID);
     const capturePage = pages.indexOf("截图与录屏");
     document.querySelectorAll("aside button")[capturePage].click();
     await until(
@@ -134,10 +207,34 @@
       Name: "测试网址",
       Target: "https://example.org/",
       Kind: "网址",
+      Icon: s.root + "\\test-site.ico",
       Pinned: true,
     });
     const item = (await api.State()).quick.recent[0];
     check(item.Name === "测试网址", "pin");
+    document.querySelectorAll("aside button")[shortcutPage].click();
+    const iconSelector = `.item [data-icon-id="${item.ID}"]`;
+    await until(
+      () => document.querySelector(iconSelector + " img")?.naturalWidth > 0,
+      "custom local website icon",
+    );
+    document
+      .querySelector(iconSelector)
+      .closest(".item")
+      .querySelector('[aria-label="编辑"]')
+      .click();
+    await until(() => findButton("恢复默认"), "edit icon");
+    findButton("恢复默认").click();
+    await until(() => !findButton("恢复默认"), "clear icon");
+    document.querySelector(".editor .primary").click();
+    await until(
+      () => document.querySelector(iconSelector + " svg"),
+      "offline globe fallback",
+    );
+    check(
+      !(await api.Shortcuts()).custom.find((v) => v.ID === item.ID).Icon,
+      "reset website icon",
+    );
     await api.DeleteShortcut(item.ID);
     check(
       !(await api.State()).quick.recent.some((i) => i.ID === item.ID),

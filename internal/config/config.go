@@ -40,6 +40,7 @@ func DefaultCapture() Capture {
 
 type Settings struct {
 	Theme, Hotkey string
+	WebsiteIcons  bool
 	Schedule      Schedule
 	Power         Power
 	Index         Index
@@ -47,12 +48,12 @@ type Settings struct {
 }
 
 func Default() Settings {
-	return Settings{Theme: "system", Hotkey: "Alt+Space", Capture: DefaultCapture(), Schedule: Schedule{Enabled: true, Daily: "20:00", Reminders: []int{10, 5, 1}}, Power: Power{Mode: "auto", Interval: 60}, Index: Index{Backend: "auto", Roots: []string{}, Extensions: []string{}, Exclude: []string{"node_modules", ".git", "AppData", "$RECYCLE.BIN"}, Rate: 1200}}
+	return Settings{Theme: "system", Hotkey: "Alt+Space", WebsiteIcons: true, Capture: DefaultCapture(), Schedule: Schedule{Enabled: true, Daily: "20:00", Reminders: []int{10, 5, 1}}, Power: Power{Mode: "auto", Interval: 60}, Index: Index{Backend: "auto", Roots: []string{}, Extensions: []string{}, Exclude: []string{"node_modules", ".git", "AppData", "$RECYCLE.BIN"}, Rate: 1200}}
 }
 
 // Decode preserves pre-capture settings, including an explicitly disabled schedule.
 func Decode(b []byte) (Settings, error) {
-	s := Settings{Capture: DefaultCapture()}
+	s := Settings{Capture: DefaultCapture(), WebsiteIcons: true}
 	if err := json.Unmarshal(b, &s); err != nil {
 		return s, err
 	}

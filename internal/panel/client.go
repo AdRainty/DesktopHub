@@ -45,6 +45,10 @@ func (c *Client) Start(ctx context.Context) {
 			if !ready {
 				return
 			}
+			if m.Name == "icons" {
+				runtime.EventsEmit(ctx, "icons")
+				return
+			}
 			if m.Name == "page" {
 				runtime.WindowUnminimise(ctx)
 				runtime.WindowShow(ctx)

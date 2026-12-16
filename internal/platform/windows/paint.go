@@ -4,7 +4,6 @@ import (
 	"desktophub/internal/search"
 	"fmt"
 	"github.com/lxn/win"
-	"strings"
 	"unsafe"
 )
 
@@ -41,37 +40,17 @@ func (c canvas) text(s string, x, y, w, h, font int, color win.COLORREF, align u
 	win.DrawTextEx(c.dc, str(s), -1, &rect, win.DT_NOPREFIX|win.DT_END_ELLIPSIS|align, nil)
 }
 func (c canvas) icon(v search.Item, x, y int) {
-	path := iconPath(v)
-	if path != "" {
-		icon, ok := c.icons[path]
-		if !ok {
-			if len(c.icons) >= 128 {
-				for k, i := range c.icons {
-					if i != 0 {
-						win.DestroyIcon(i)
-					}
-					delete(c.icons, k)
-					break
-				}
-			}
-			var info win.SHFILEINFO
-			flags := uint32(win.SHGFI_ICON)
-			if strings.HasPrefix(path, ".") {
-				flags |= win.SHGFI_USEFILEATTRIBUTES
-			}
-			if win.SHGetFileInfo(str(path), 128, &info, uint32(unsafe.Sizeof(info)), flags) != 0 {
-				icon = info.HIcon
-			}
-			c.icons[path] = icon
-		}
-		if icon != 0 {
-			win.DrawIconEx(c.dc, c.px(x), c.px(y), icon, c.px(32), c.px(32), 0, 0, win.DI_NORMAL)
-			return
-		}
+	if c.Icons != nil && c.Icons.draw(c, v, x, y) {
+		return
 	}
 	colors := []win.COLORREF{0xce6031, 0x947613, 0xad557c, 0x3157cd, 0x80552b, 0xb04e52, 0x4d9029, 0x7140af}
 	title := v.Icon
 	if title == "" || len([]rune(title)) > 2 {
+		if glyph := map[string]string{"网址": "\ue774", "应用": "\ue71d", "文件夹": "\ue8b7", "文件": "\ue8a5"}[v.Kind]; glyph != "" {
+			c.box(x, y, 32, 32, c.accent, 8)
+			c.text(glyph, x, y, 32, 32, 4, 0xffffff, win.DT_CENTER)
+			return
+		}
 		title = string([]rune(v.Name + " ")[0])
 	}
 	c.box(x, y, 32, 32, colors[int([]rune(v.Name + " ")[0])%len(colors)], 8)
