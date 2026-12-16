@@ -26,4 +26,6 @@
 
 9. 用独立源码副本完成 Windows 构建、单元测试、模块校验和 go vet。发布检查通过 AMD64、版本、提交、文件清单和 SHA-256 验证，错误标签及提交号均被拒绝。远端结果见 [Actions 运行记录](https://github.com/AdRainty/DesktopHub/actions/workflows/release.yml) 和 [发布附件](https://github.com/AdRainty/DesktopHub/releases)。
 
+首次标签构建通过，独立发布环境缺少本地 Git 标签。改为调用 GitHub API 读取远端附注，增加从 main 手动指定已有标签重新构建的入口。源码版本始终由标签决定。
+
 10. 1.1.1 已在 Windows 实机验证商店应用、文件、文件夹、网站回退与手动图标的明暗主题显示。覆盖本地 ICO、显式 HTTPS PNG、离线读取、禁用联网、图标恢复默认和缓存淘汰。版本变更、用法与限制见用户手册和测试报告。

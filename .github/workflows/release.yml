@@ -7,13 +7,18 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing version tag to publish (e.g. v1.1.1). Leave blank for a branch build.'
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-release-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  group: windows-release-${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && !inputs.tag }}
 
 jobs:
   build:
@@ -27,8 +32,16 @@ jobs:
     outputs:
       revision: ${{ steps.verify.outputs.revision }}
     steps:
+      - name: Check requested release tag
+        if: inputs.tag != ''
+        shell: pwsh
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          if ($env:REQUESTED_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected vX.Y.Z' }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -51,10 +64,12 @@ jobs:
       - name: Verify version, commit, ZIP and hashes
         id: verify
         shell: pwsh
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
         run: |
           $revision = git rev-parse HEAD
           if ($LASTEXITCODE) { throw 'Unable to resolve source commit' }
-          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { '' }
+          $tag = if ($env:REQUESTED_TAG) { $env:REQUESTED_TAG } elseif ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { '' }
           ./tests/package.ps1 -Tag $tag -Revision $revision
           "revision=$revision" >> $env:GITHUB_OUTPUT
           git diff --exit-code HEAD --
@@ -72,7 +87,7 @@ jobs:
   publish:
     name: Publish GitHub Release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -89,14 +104,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
           REVISION: ${{ needs.build.outputs.revision }}
         run: |
           set -euo pipefail
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          ref=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha')
-          if [[ "$ref" != "$REVISION" ]]; then
-            ref=$(gh api "repos/$GH_REPO/git/tags/$ref" --jq '.object.sha')
+          # This job has no checkout. Resolve the remote tag and its annotation
+          # through the API without executing any files from the tagged source.
+          gh api "repos/$GH_REPO/git/ref/tags/$TAG" > "$RUNNER_TEMP/ref.json"
+          ref=$(jq -er .object.sha "$RUNNER_TEMP/ref.json")
+          if [[ $(jq -er .object.type "$RUNNER_TEMP/ref.json") == tag ]]; then
+            gh api "repos/$GH_REPO/git/tags/$ref" > "$RUNNER_TEMP/tag.json"
+            ref=$(jq -er .object.sha "$RUNNER_TEMP/tag.json")
+            jq -r .message "$RUNNER_TEMP/tag.json" > "$RUNNER_TEMP/notes.md"
+          else
+            printf 'Desktop Hub %s · Windows x64\n' "$TAG" > "$RUNNER_TEMP/notes.md"
           fi
           [[ "$ref" == "$REVISION" ]] || { echo "Tag moved since build"; exit 1; }
 
@@ -107,7 +129,7 @@ jobs:
           verify
           draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true)
           if [[ -z "$draft" ]]; then
-            gh release create "$TAG" --verify-tag --draft --title "Desktop Hub $TAG" --notes-from-tag
+            gh release create "$TAG" --verify-tag --draft --title "Desktop Hub $TAG" --notes-file "$RUNNER_TEMP/notes.md"
             draft=true
           fi
           if [[ "$draft" == true ]]; then
