@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -23,6 +24,8 @@ var pluginShell string
 const (
 	pluginShow          = win.WM_APP + 28
 	pluginDrag          = win.WM_APP + 29
+	pluginFocus         = win.WM_APP + 30
+	pluginReceipt       = win.WM_APP + 31
 	noRedirectionBitmap = 0x00200000
 )
 
@@ -33,7 +36,7 @@ type pluginWindow struct {
 	out     *json.Encoder
 	ready   bool
 	failed  bool
-	pending json.RawMessage
+	pending *plugins.Event
 }
 
 // Each plugin has its own process and STA. This entry point never constructs
@@ -83,6 +86,15 @@ func RunPluginHost() error {
 		for dec.Decode(&action) == nil {
 			if action == "show" {
 				win.PostMessage(h, pluginShow, 0, 0)
+			} else if kind, number, ok := strings.Cut(action, ":"); ok && (kind == "saved" || kind == "rejected") {
+				id, err := strconv.ParseUint(number, 10, 32)
+				if err == nil && id != 0 {
+					var saved uintptr
+					if kind == "saved" {
+						saved = 1
+					}
+					win.PostMessage(h, pluginReceipt, uintptr(id), saved)
+				}
 			}
 		}
 		win.PostMessage(h, win.WM_CLOSE, 0, 0)
@@ -164,9 +176,10 @@ func (p *pluginWindow) message(raw string) {
 		return
 	}
 	var msg struct {
-		Type  string
-		State json.RawMessage
-		Value int
+		Type    string
+		State   json.RawMessage
+		Request uint32
+		Value   int
 	}
 	if json.Unmarshal([]byte(raw), &msg) != nil {
 		return
@@ -208,8 +221,11 @@ func (p *pluginWindow) message(raw string) {
 			// Bound disk writes during typing. The last value is also flushed on close.
 			if p.pending == nil {
 				win.SetTimer(p.h, 1, 200, 0)
+			} else if p.pending.Request != 0 {
+				// A superseded snapshot never reaches the database.
+				p.receipt(p.pending.Request, false)
 			}
-			p.pending = msg.State
+			p.pending = &plugins.Event{Type: "state", State: msg.State, Request: msg.Request}
 		}
 	}
 }
@@ -222,9 +238,27 @@ func (p *pluginWindow) send(e plugins.Event) {
 func (p *pluginWindow) flush() {
 	if p.pending != nil {
 		win.KillTimer(p.h, 1)
-		p.send(plugins.Event{Type: "state", State: p.pending})
+		p.send(*p.pending)
 		p.pending = nil
 	}
+}
+
+// Return only the result and a numeric request ID, never a database error or
+// any other plugin's data. WebView2 objects must be accessed on the UI thread.
+func (p *pluginWindow) receipt(request uint32, saved bool) {
+	if p.web == nil || request == 0 {
+		return
+	}
+	view, err := p.web.GetController().GetCoreWebView2()
+	if err != nil || view == nil {
+		return
+	}
+	defer view.Release()
+	kind := "rejected:"
+	if saved {
+		kind = "saved:"
+	}
+	_ = view.PostWebMessageAsString(kind + strconv.FormatUint(uint64(request), 10))
 }
 
 func (p *pluginWindow) position() {
@@ -322,10 +356,22 @@ func (p *pluginWindow) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 		if p.web != nil {
 			_ = p.web.NotifyParentWindowPositionChanged()
 		}
-	case win.WM_SETFOCUS:
-		if p.web != nil {
-			p.web.Focus()
+	case win.WM_SETFOCUS, win.WM_ENABLE:
+		// A file dialog may restore focus before re-enabling its owner.
+		// Wait until the modal transition has unwound and recheck ownership.
+		if p.ready && (msg == win.WM_SETFOCUS || w != 0) {
+			win.PostMessage(h, pluginFocus, 0, 0)
 		}
+	case pluginFocus:
+		if p.web != nil && p.ready && win.IsWindowEnabled(h) && win.IsWindowVisible(h) && win.GetFocus() == h {
+			// Chromium.Focus treats a transient MoveFocus rejection as fatal.
+			// Leave focus to the next click if the controller is still busy.
+			_ = p.web.GetController().MoveFocus(edge.COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+		}
+		return 0
+	case pluginReceipt:
+		p.receipt(uint32(w), l == 1)
+		return 0
 	case win.WM_EXITSIZEMOVE:
 		var r win.RECT
 		if win.GetWindowRect(h, &r) {
@@ -339,6 +385,9 @@ func (p *pluginWindow) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 			p.savePlacement()
 		}
 	case pluginShow:
+		if !win.IsWindowEnabled(h) {
+			return 0
+		}
 		p.position()
 		win.SetWindowPos(h, win.HWND_TOP, 0, 0, 0, 0, win.SWP_SHOWWINDOW|win.SWP_NOMOVE|win.SWP_NOSIZE)
 		win.SetForegroundWindow(h)

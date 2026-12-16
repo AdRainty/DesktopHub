@@ -331,3 +331,47 @@ func TestStartupFailureAndReentrantNotification(t *testing.T) {
 		t.Fatal("script failure missing")
 	}
 }
+
+func TestStateReceiptFollowsCommit(t *testing.T) {
+	m := openTest(t, t.TempDir())
+	const id = "hub.note"
+	act(t, m, "install", id)
+	s := &session{commands: make(chan string, 4), ready: true}
+	m.active[id] = s
+	defer delete(m.active, id)
+	write := func(source *session, request uint32, raw, wantReceipt, wantState string) {
+		t.Helper()
+		m.event(id, source, Event{Type: "state", Request: request, State: json.RawMessage(raw)})
+		var got string
+		select {
+		case got = <-s.commands:
+		default:
+		}
+		if got != wantReceipt {
+			t.Fatalf("receipt %q, want %q", got, wantReceipt)
+		}
+		var state string
+		if err := m.db.QueryRow("SELECT state FROM installed WHERE id=?", id).Scan(&state); err != nil || state != wantState {
+			t.Fatalf("state %q after %q: %v", state, got, err)
+		}
+	}
+	write(s, 0, "1", "", "1")
+	write(s, 1, "2", "saved:1", "2")
+	write(&session{}, 2, "3", "", "2")
+	if _, err := m.db.Exec("CREATE TEMP TRIGGER deny_write BEFORE UPDATE OF state ON installed BEGIN SELECT RAISE(ABORT,'offline'); END"); err != nil {
+		t.Fatal(err)
+	}
+	write(s, 3, "3", "rejected:3", "2")
+	if item(t, m, id).Issue == "" {
+		t.Fatal("missing write failure")
+	}
+	if _, err := m.db.Exec("DROP TRIGGER deny_write"); err != nil {
+		t.Fatal(err)
+	}
+	write(s, 4, "4", "saved:4", "4")
+	if item(t, m, id).Issue != "" {
+		t.Fatal("stale write failure")
+	}
+	write(s, 5, "{", "rejected:5", "4")
+	write(s, 6, strings.Repeat(" ", MaxState)+"0", "rejected:6", "4")
+}

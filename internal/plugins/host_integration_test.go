@@ -151,3 +151,35 @@ func TestWidgetIndependentPlacement(t *testing.T) {
 		t.Fatal("unexpected placement", first, c, n)
 	}
 }
+
+func TestWidgetSaveConfirmation(t *testing.T) {
+	dir, source := t.TempDir(), t.TempDir()
+	const id = "sample.confirm"
+	m := openTest(t, dir)
+	useRealHost(t, m, false)
+	writePlugin(t, source, metadata(id, "1.0.0"), `<script>
+window.addEventListener("load", async () => {
+  try {
+    if (hub.state.committed) {
+      await hub.saveAndWait({restored:true});
+    } else {
+      await hub.saveAndWait({phase:1});
+      await hub.saveAndWait({phase:2});
+      hub.save({committed:true});
+    }
+  } catch (e) {hub.save({failed:e.message})}
+});
+</script>`)
+	p, err := m.Inspect(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	act(t, m, "import", p.Digest)
+	act(t, m, "enable", id)
+	awaitSaved(t, m, id, func(raw string) bool { return raw == `{"committed":true}` })
+	m.Close()
+	m = openTest(t, dir)
+	useRealHost(t, m, false)
+	m.Resume()
+	awaitSaved(t, m, id, func(raw string) bool { return raw == `{"restored":true}` })
+}

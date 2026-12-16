@@ -69,6 +69,7 @@ type Boot struct {
 type Event struct {
 	Type      string          `json:"type"`
 	State     json.RawMessage `json:"state,omitempty"`
+	Request   uint32          `json:"request,omitempty"`
 	Placement Placement       `json:"placement,omitempty"`
 }
 
@@ -426,6 +427,7 @@ func (s *session) stop() {
 }
 
 func (m *Manager) event(id string, s *session, e Event) {
+	const saveIssue = "保存插件数据失败，请检查数据目录"
 	m.mu.Lock()
 	notify := false
 	defer func() {
@@ -448,12 +450,38 @@ func (m *Manager) event(id string, s *session, e Event) {
 		s.ready = true
 		it.Running = true
 	case "state":
-		if len(e.State) > MaxState || !json.Valid(e.State) {
-			return
+		if len(e.State) <= MaxState && json.Valid(e.State) {
+			var result sql.Result
+			result, err = m.db.Exec("UPDATE installed SET state=? WHERE id=?", string(e.State), id)
+			if err == nil && e.Request != 0 {
+				var n int64
+				n, err = result.RowsAffected()
+				if err == nil && n != 1 {
+					err = sql.ErrNoRows
+				}
+			}
+		} else {
+			if e.Request == 0 {
+				return
+			}
+			err = errors.New("插件数据无效")
 		}
-		_, err = m.db.Exec("UPDATE installed SET state=? WHERE id=?", string(e.State), id)
+		if e.Request != 0 && !s.stopping {
+			kind := "saved"
+			if err != nil {
+				kind = "rejected"
+			}
+			// Do not block other windows or shutdown if this pipe is full.
+			select {
+			case s.commands <- fmt.Sprintf("%s:%d", kind, e.Request):
+			default:
+			}
+		}
 		if err == nil {
-			return
+			if it.Issue != saveIssue {
+				return
+			}
+			it.Issue = ""
 		}
 	case "placement":
 		v := e.Placement
@@ -471,7 +499,7 @@ func (m *Manager) event(id string, s *session, e Event) {
 		return
 	}
 	if err != nil {
-		it.Issue = "保存插件数据失败，请检查数据目录"
+		it.Issue = saveIssue
 	}
 	m.items[id] = it
 	notify = !m.closed

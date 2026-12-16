@@ -75,6 +75,21 @@
 
 `window.hub.state` 是上次保存的 JSON 初值，首次为 `{}`。`hub.save(value)` 提交完整 JSON 快照，每个插件上限为 UTF-8 编码后 32 KiB。插件自行维护运行中的变量，保存不会替换本次启动的初值。写入异步合并，正常关闭时会发送最后一份待写数据。意外断电或强制退出可能丢失最近的输入。不同插件按 ID 保存数据。
 
+如果界面要显示保存结果，使用 1.2.1 新增的 `await hub.saveAndWait(value)`。它沿用相同的完整快照与容量限制，宿主确认该插件的数据库写入后才会成功返回。请在等待时禁用重复提交，收到确认后再更新界面。保存失败时保留原画面并允许重试。8 秒仍未收到回执时，写入结果未知，可以重新打开插件核对。不要同时用 `save` 覆盖正在等待确认的快照。
+
+```js
+async function applyChange(next) {
+  try {
+    await hub.saveAndWait(next)
+  } catch (error) {
+    statusLabel.textContent = error.message
+    return
+  }
+  render(next)
+  statusLabel.textContent = "已保存到本机"
+}
+```
+
 ## 权限、备份与运行限制
 
 - **只启用可信的插件。** 本地 HTML 包可以运行 JavaScript。插件运行在独立进程的受限 WebView2 页面，只提供自身数据接口，不提供 Desktop Hub 的电源、文件系统、命令执行或外部服务接口。内容策略和资源请求限制用于阻止网络资源加载。进程隔离不能保证任意不可信代码都安全。

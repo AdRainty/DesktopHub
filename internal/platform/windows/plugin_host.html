@@ -45,6 +45,11 @@
   const boot=__DESKTOP_HUB_PLUGIN__;
   const send=message=>window.chrome.webview.postMessage(JSON.stringify(message));
   const frame=document.getElementById('content');
+  window.chrome.webview.addEventListener('message',event=>{
+    // WebView2 also echoes outbound JSON. Only forward a storage receipt.
+    const match=typeof event.data==='string' && /^(saved|rejected):([1-9]\d{0,9})$/.exec(event.data);
+    if (match) frame.contentWindow.postMessage({type:'receipt',request:+match[2],saved:match[1]==='saved'},'*');
+  });
   const opacity=document.getElementById('opacity');
   const update=()=>{
     document.body.style.setProperty('--opacity',String(+opacity.value/100));
@@ -67,24 +72,51 @@
       send({type:'error'});
     }
     if (data?.type==='save' && typeof data.value==='string' && data.value.length<=32768) {
-      try{send({type:'state',state:JSON.parse(data.value)})}catch{}
+      const request=Number.isInteger(data.request) && data.request>0 && data.request<=0xffffffff ? data.request : 0;
+      try{send({type:'state',state:JSON.parse(data.value),request})}catch{}
     }
   });
   // Keep the SDK in the opaque sandbox. Only JSON data crosses the frame
   // boundary. The plugin page is never interpolated in the parent's markup.
   function installSDK(state) {
-    function send(type,value){parent.postMessage({type,value},'*')}
+    function send(type,value,request){parent.postMessage({type,value,request},'*')}
     window.addEventListener('error',()=>send('error'));
     window.addEventListener('unhandledrejection',()=>send('error'));
     window.addEventListener('DOMContentLoaded',()=>send('ready'),{once:true});
     window.addEventListener('click',e=>{
       if(e.target.closest?.('a, input[type=file]'))e.preventDefault();
     },true);
-    const hub={state,save(value){
+    let serial=0, pending;
+    window.addEventListener('message',event=>{
+      const data=event.data;
+      if (event.source!==parent || !pending || data?.type!=='receipt' || data.request!==pending.request) return;
+      const {resolve,reject,timer}=pending;
+      pending=null;
+      clearTimeout(timer);
+      if (data.saved===true) resolve();
+      else reject(new Error('无法保存插件数据，请检查数据目录并重试'));
+    });
+    function encode(value){
       const json=JSON.stringify(value);
       if(!json || new TextEncoder().encode(json).length>32768) throw new Error('插件数据超过 32 KiB');
-      send('save',json);
-    }};
+      return json;
+    }
+    const hub={state,
+      save(value){send('save',encode(value))},
+      async saveAndWait(value){
+        const json=encode(value);
+        if(pending) throw new Error('正在保存插件数据，请稍后重试');
+        const request=serial=serial%0xffffffff+1;
+        return new Promise((resolve,reject)=>{
+          const timer=setTimeout(()=>{
+            pending=null;
+            reject(new Error('未收到保存结果，请检查后重试'));
+          },8000);
+          pending={request,resolve,reject,timer};
+          send('save',json,request);
+        });
+      }
+    };
     Object.defineProperty(window,'hub',{value:Object.freeze(hub)});
   }
   const state=JSON.stringify(boot.State).replace(/</g,'\\u003c');
