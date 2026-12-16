@@ -17,4 +17,4 @@
 
 4. 通过原生目录增删改名、排除项、暂停恢复及重建、Everything 响应解析与超时回退测试。5 万条基准约 10.35 ms。未检测到实际 Everything 进程，实机互操作待验。
 
-7. 完成按需面板与清单进程、备份恢复、登录启动设置和发布脚本。Go 测试/竞态检测、七页 WebView2、Win32 电源申请释放、重复启动、IPC 模拟回包通过。工作集及未验项目见 docs/TEST_REPORT.md。
+7. 完成按需面板与清单进程、备份恢复、登录启动设置和发布脚本。Go 测试/竞态检测、七页 WebView2、Win32 电源申请释放、重复启动、IPC 模拟回包通过。工作集及未验项目见 docs/TEST_REPORT.md。git archive 干净源码执行 build.ps1 通过。发现无 .git 时 Tailwind 额外扫描依赖，已限定到 src 下的 TSX。

@@ -10,6 +10,7 @@ import (
 	"desktophub/internal/storage"
 
 	"desktophub/internal/panel"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -41,6 +42,7 @@ func (h *Hub) Binding() *API { return &API{h} }
 func New(root, name string, dry, portable bool) (*Hub, error) {
 	h := &Hub{ready: make(chan struct{}), root: root, path: filepath.Join(root, "settings.json"), dry: dry, portable: portable}
 	var err error
+	_, settingsErr := os.Stat(h.path)
 	h.cfg, h.warning, err = config.Load(h.path)
 	if err != nil {
 		return nil, err
@@ -62,7 +64,7 @@ func New(root, name string, dry, portable bool) (*Hub, error) {
 		h.db.Close()
 		return nil, err
 	}
-	if h.warning != "" {
+	if !h.dry && (h.warning != "" || settingsErr != nil && h.planner.State(time.Now()).Authorized) {
 		if err = h.planner.Authorize(false); err != nil {
 			h.db.Close()
 			return nil, err
