@@ -68,12 +68,16 @@ func Launch(v search.Item) error {
 	if initSTA() == nil {
 		defer ole.CoUninitialize()
 	}
+	return shellLaunch("open", v.Target, v.Args, v.Dir)
+}
+
+func shellLaunch(verb, target, parameters, working string) error {
 	var args, dir *uint16
-	if v.Args != "" {
-		args = str(v.Args)
+	if parameters != "" {
+		args = str(parameters)
 	}
-	if v.Dir != "" {
-		dir = str(v.Dir)
+	if working != "" {
+		dir = str(working)
 	}
-	return windows.ShellExecute(0, str("open"), str(v.Target), args, dir, 1)
+	return windows.ShellExecute(0, str(verb), str(target), args, dir, 1)
 }

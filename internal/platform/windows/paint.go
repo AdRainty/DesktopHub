@@ -139,7 +139,7 @@ func (l *Launcher) paint(h win.HWND) {
 			c.text(detail(item), 64, y+26, w-86, 22, 0, l.muted, 0)
 			c.text(item.Source, w-135, y+3, 114, 24, 0, l.muted, win.DT_RIGHT)
 		}
-		c.text("Enter 打开    Ctrl + Enter 所在目录    Shift + Enter 复制路径    Esc 关闭", 18, 59+l.rows*54, w-36, 30, 0, l.muted, 0)
+		c.text("Enter 打开    右键 更多操作    Ctrl + Enter 所在目录    Shift + Enter 复制路径    Esc 关闭", 18, 59+l.rows*54, w-36, 30, 0, l.muted, 0)
 	}
 	win.BitBlt(target, 0, 0, r.Right, r.Bottom, dc, 0, 0, win.SRCCOPY)
 }

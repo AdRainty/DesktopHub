@@ -1,0 +1,41 @@
+.shortcut-menu {
+  position: fixed;
+  z-index: 50;
+  margin: 0;
+  padding: 5px;
+  min-width: 194px;
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  box-shadow:
+    0 6px 22px #09162926,
+    0 2px 5px #09162912;
+}
+.shortcut-menu button {
+  width: 100%;
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 11px;
+  font-size: 14px;
+  font-weight: 400;
+  justify-content: flex-start;
+  gap: 11px;
+}
+.shortcut-menu button:focus-visible {
+  background: var(--soft);
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.shortcut-menu svg {
+  color: var(--sub);
+  width: 16px;
+  height: 16px;
+}
+.shortcut-menu hr {
+  margin: 4px 6px;
+  border: 0;
+  border-top: 1px solid var(--border);
+}

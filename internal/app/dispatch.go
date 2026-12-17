@@ -33,6 +33,16 @@ func (h *Hub) dispatch(method string, args []json.RawMessage) (any, error) {
 		return h.pluginRequest(method, args)
 	case "Shortcuts":
 		return api.Shortcuts(), nil
+	case "ShortcutMenu":
+		if !decode(&s) || len(s) > 64 {
+			return nil, invalid
+		}
+		return api.ShortcutMenu(s)
+	case "ShortcutAction":
+		if !decode(&s, &d) || len(s) > 64 || len(d) > 16 {
+			return nil, invalid
+		}
+		return nil, api.ShortcutAction(s, d)
 	case "ShortcutIcons":
 		var ids []string
 		if !decode(&ids) || len(ids) > 128 {

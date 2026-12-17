@@ -85,12 +85,23 @@ func (s *Shell) Do(fn func()) {
 	}
 }
 func (s *Shell) popup() {
+	var p win.POINT
+	win.GetCursorPos(&p)
+	win.SetForegroundWindow(s.Handle)
+	if id := popupAction(s.Handle, p, s.Menu()); id != "" {
+		go s.Action(id)
+	}
+}
+
+func popupAction(owner win.HWND, p win.POINT, items []Action) string {
+	if len(items) == 0 {
+		return ""
+	}
 	m := win.CreatePopupMenu()
 	if m == 0 {
-		return
+		return ""
 	}
 	defer win.DestroyMenu(m)
-	items := s.Menu()
 	for i, a := range items {
 		var flags uintptr
 		if a.ID == "" {
@@ -99,16 +110,16 @@ func (s *Shell) popup() {
 		if a.Title == "" {
 			flags = 0x800
 		}
-		appendMenu.Call(uintptr(m), flags, uintptr(i+1), uintptr(unsafe.Pointer(str(a.Title))))
+		if ok, _, _ := appendMenu.Call(uintptr(m), flags, uintptr(i+1), uintptr(unsafe.Pointer(str(a.Title)))); ok == 0 {
+			return ""
+		}
 	}
-	var p win.POINT
-	win.GetCursorPos(&p)
-	win.SetForegroundWindow(s.Handle)
-	id := win.TrackPopupMenu(m, win.TPM_RETURNCMD|win.TPM_RIGHTBUTTON, p.X, p.Y, 0, s.Handle, nil)
-	win.PostMessage(s.Handle, win.WM_NULL, 0, 0)
+	id := win.TrackPopupMenu(m, win.TPM_RETURNCMD|win.TPM_RIGHTBUTTON|win.TPM_NONOTIFY, p.X, p.Y, 0, owner, nil)
+	win.PostMessage(owner, win.WM_NULL, 0, 0)
 	if id > 0 && int(id) <= len(items) {
-		go s.Action(items[id-1].ID)
+		return items[id-1].ID
 	}
+	return ""
 }
 func (s *Shell) loop(ready chan error) {
 	runtime.LockOSThread()

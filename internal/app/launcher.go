@@ -291,6 +291,29 @@ func (a *API) Open(id string) error {
 	}
 	return a.h.execute(v, "open")
 }
+
+func (a *API) ShortcutMenu(id string) ([]platform.Action, error) {
+	v, ok := a.h.quick.catalog.Lookup(id)
+	if !ok || !validKind(v.Kind) {
+		return nil, errors.New("快捷项已变更，请刷新")
+	}
+	return platform.ShortcutActions(v), nil
+}
+
+// Recheck the catalog and permitted actions on selection. Never accept a
+// program path, verb or arbitrary command line from the panel.
+func (a *API) ShortcutAction(id, action string) error {
+	v, ok := a.h.quick.catalog.Lookup(id)
+	if ok && validKind(v.Kind) && action != "" {
+		for _, entry := range platform.ShortcutActions(v) {
+			if action == entry.ID {
+				return a.h.execute(v, action)
+			}
+		}
+	}
+	return errors.New("该项目不支持此操作，请刷新后重试")
+}
+
 func (h *Hub) execute(v search.Item, mode string) error {
 	if mode == "copy" {
 		return h.shell.Copy(v.Target)
@@ -300,6 +323,13 @@ func (h *Hub) execute(v search.Item, mode string) error {
 			return errors.New("此项没有本机目录")
 		}
 		return platform.Launch(search.File(filepath.Dir(v.Target), true, 0, 0))
+	}
+	if mode != "open" {
+		started, err := platform.LaunchAlternate(v, mode)
+		if err != nil || !started {
+			return err
+		}
+		return h.recordUse(v)
 	}
 	if v.Kind == "命令" {
 		switch v.Target {

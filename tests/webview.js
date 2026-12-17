@@ -133,6 +133,49 @@
     );
     const pinned = (await api.State()).quick.recent[0];
     check(pinned.Name === "测试文件夹", "pin folder shortcut");
+    const popup = () => document.querySelector(".shortcut-menu");
+    const offered = await api.ShortcutMenu(pinned.ID);
+    check(
+      offered.some((item) => item.ID === "pickapp"),
+      "panel command list",
+    );
+    async function showFolderMenu(el, label) {
+      el.scrollIntoView({ block: "nearest" });
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      const event = new MouseEvent("contextmenu", {
+        button: 2,
+        bubbles: true,
+        cancelable: true,
+        clientX: innerWidth - 4,
+        clientY: innerHeight - 4,
+      });
+      check(!el.dispatchEvent(event), "default context menu not suppressed");
+      await until(popup, "shortcut menu " + label);
+      const rect = popup().getBoundingClientRect();
+      check(
+        rect.right <= innerWidth && rect.bottom <= innerHeight,
+        "menu overflow",
+      );
+      const labels = popup().innerText;
+      check(
+        labels.includes("选择其他程序") &&
+          labels.includes("复制路径") &&
+          !labels.includes("管理员"),
+        "folder menu actions",
+      );
+    }
+    await showFolderMenu(document.querySelector(".item b"), "list");
+    const first = popup().querySelector("button");
+    check(document.activeElement === first, "menu focus");
+    first.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    );
+    check(document.activeElement !== first, "menu arrow key");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await until(() => !popup(), "menu Escape");
+    await showFolderMenu(document.querySelector(".item b"), "reopen");
     document.querySelector("aside button").click();
     await until(
       () =>
@@ -140,6 +183,12 @@
           ?.naturalWidth > 0,
       "pinned folder icon",
     );
+    check(!popup(), "menu must close on navigation");
+    await showFolderMenu(document.querySelector(".tiles button"), "tiles");
+    document.body.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true }),
+    );
+    await until(() => !popup(), "menu dismissal on outside click");
     await api.DeleteShortcut(pinned.ID);
     const pluginPage = pages.indexOf("插件市场");
     const openMarket = () =>

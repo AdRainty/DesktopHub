@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useShortcutMenu } from "./ShortcutMenu";
 import { api, host, type Props, type Item } from "./api";
 import {
   Search,
@@ -124,6 +125,7 @@ const blank: Item = {
   Pinned: false,
 };
 export function Recents({ s, run }: Props) {
+  const { menu, showMenu } = useShortcutMenu(run);
   const items = s.quick.recent;
   const icons = useIcons(items, s.cfg.WebsiteIcons);
   return (
@@ -146,6 +148,7 @@ export function Recents({ s, run }: Props) {
           <button
             key={v.ID}
             title={v.Name}
+            onContextMenu={(e) => showMenu(e, v)}
             onClick={() =>
               run(
                 v.Kind === "命令" &&
@@ -160,6 +163,7 @@ export function Recents({ s, run }: Props) {
           </button>
         ))}
       </div>
+      {menu}
     </section>
   );
 }
@@ -172,6 +176,7 @@ type Inventory = {
   Apps: Item[];
 };
 export function Shortcuts({ s, run }: Props) {
+  const { menu, showMenu } = useShortcutMenu(run);
   const [key, change] = useState(s.cfg.Hotkey),
     [entry, set] = useState<Item>(),
     [q, filter] = useState(""),
@@ -311,7 +316,7 @@ export function Shortcuts({ s, run }: Props) {
   function row(v: Item, custom = false) {
     const only = v.Kind === "仅登记";
     return (
-      <div className="item" key={v.ID}>
+      <div className="item" key={v.ID} onContextMenu={(e) => showMenu(e, v)}>
         <ShortcutIcon item={v} icons={icons} />
         <div>
           <b>
@@ -400,7 +405,8 @@ export function Shortcuts({ s, run }: Props) {
         )}
         <p>
           可直接按下 Ctrl 或 Alt 组合，也可输入 Win+K 等组合。输入 file 或
-          bookmark 后按空格限定范围。
+          bookmark
+          后按空格限定范围。右键快捷项可选择打开方式或以管理员身份运行应用。
         </p>
         <label className="site-icons">
           <input
@@ -474,6 +480,7 @@ export function Shortcuts({ s, run }: Props) {
           </button>
         )}
       </section>
+      {menu}
     </>
   );
 }

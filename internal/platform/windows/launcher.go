@@ -28,6 +28,7 @@ type Launcher struct {
 	query                       string
 	current, offset             int
 	expanded, ime, loading      bool
+	menuOpen                    bool
 	queued                      string
 	cancel                      context.CancelFunc
 	batch                       int
@@ -269,12 +270,14 @@ func (l *Launcher) run(mode string) {
 	if l.current >= len(l.items) {
 		return
 	}
-	v := l.items[l.current]
+	l.runItem(l.items[l.current], mode)
+}
+func (l *Launcher) runItem(v search.Item, mode string) {
 	if mode == "open" && v.Kind == "命令" && (v.Target == "file" || v.Target == "bookmark") {
 		l.Show(v.Target + " ")
 		return
 	}
-	if mode != "open" && !v.IsFile() && v.Kind != "应用" {
+	if mode != "open" && !v.IsFile() && v.Kind != "应用" && !(mode == "copy" && v.Kind == "网址") {
 		return
 	}
 	l.hide()
@@ -297,6 +300,13 @@ func (l *Launcher) input(h win.HWND, m uint32, w, p uintptr) uintptr {
 	case 0x10e:
 		l.ime = false
 		win.InvalidateRect(h, nil, true)
+	case win.WM_CONTEXTMENU:
+		// Windows sends (-1,-1) for Shift+F10 and the keyboard menu key.
+		// A right-click in the edit control still gets its own text menu.
+		if uint32(p) == 0xffffffff && !l.ime && !l.loading && len(l.items) > 0 {
+			l.itemMenu(l.current, l.selectionPoint())
+			return 0
+		}
 	case win.WM_CHAR:
 		if !l.ime && (w == 13 || w == 27 || w == 9) {
 			return 0
@@ -347,7 +357,7 @@ func (l *Launcher) proc(h win.HWND, m uint32, w, p uintptr) uintptr {
 		l.hide()
 		return 0
 	case win.WM_ACTIVATE:
-		if w&0xffff == 0 && win.IsWindowVisible(h) {
+		if w&0xffff == 0 && !l.menuOpen && win.IsWindowVisible(h) {
 			l.hide()
 		}
 		return 0
@@ -378,7 +388,17 @@ func (l *Launcher) proc(h win.HWND, m uint32, w, p uintptr) uintptr {
 		}
 		l.choose(l.current + d)
 		return 0
+	case win.WM_RBUTTONUP:
+		pt := win.POINT{X: int32(int16(p)), Y: int32(int16(p >> 16))}
+		idx := l.itemAt(l.unit(pt.X), l.unit(pt.Y))
+		if idx >= 0 && win.ClientToScreen(h, &pt) {
+			l.itemMenu(idx, pt)
+		}
+		return 0
 	case win.WM_LBUTTONUP, win.WM_MOUSEMOVE:
+		if l.menuOpen {
+			return 0
+		}
 		x, y := l.unit(int32(int16(p))), l.unit(int32(int16(p>>16)))
 		click := m == win.WM_LBUTTONUP
 		if y < 56 && x > l.width-58 && click {
@@ -393,23 +413,10 @@ func (l *Launcher) proc(h win.HWND, m uint32, w, p uintptr) uintptr {
 			l.layout()
 			return 0
 		}
-		idx := -1
-		if l.query == "" && y >= 82 && y < 82+88*l.rows && x >= 10 && x < l.width-10 {
-			idx := (l.offset+(y-82)/88)*l.cols + (x-10)*l.cols/(l.width-20)
-			if idx < len(l.items) {
-				l.choose(idx)
-				if click {
-					l.run("open")
-				}
-			}
-		}
-		if l.query != "" && y >= 58 && y < 58+54*l.rows {
-			idx = l.offset + (y-58)/54
-			if idx < len(l.items) {
-				l.choose(idx)
-				if click {
-					l.run("open")
-				}
+		if idx := l.itemAt(x, y); idx >= 0 {
+			l.choose(idx)
+			if click {
+				l.run("open")
 			}
 		}
 		return 0

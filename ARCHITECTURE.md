@@ -18,6 +18,8 @@
 - 每个插件通过固定参数 `--plugin-host` 启动本程序。常驻进程持有会话、超时和取消句柄，使用匿名管道传递启动数据和窗口命令。回传只接受就绪、脚本错误、位置和状态，目标 ID 由会话确定。停用和退出时关闭输入管道并等待最后的数据写入，超时取消。正常退出程序保留启用状态，单独关闭窗口或异常退出则停用。新窗口避让其他已启用插件的保存位置，重启恢复时使用工作区坐标约束。
 - `internal/platform/windows/plugin_host.go` 使用 go-webview2 直接承载本机页面，独立于面板的 Wails API。工具窗不置顶，不注入 Explorer。插件脚本在仅允许脚本运行的沙箱 iframe 中执行，采用独立的不透明来源。外层检查消息来源、类型与数据大小，禁用宿主对象，拒绝权限请求，用内容安全策略和资源拦截限制网络访问。插件通过 `hub.save` 提交自己的状态，宿主合并 200 毫秒内的连续写入。依然需要信任插件来源，校验值不能代替作者认证。设计参考 [WebView2 安全建议](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/security)和 [iframe 沙箱说明](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe)。
 
+- `hub.saveAndWait` 为需要持久化结果的页面返回写入回执。插件管理器按所属会话回传请求编号和成功与否，WebView2 只在窗口线程接收确认。模态文件框关闭时延后核对窗口是否可用和拥有焦点。窗口尺寸在系统拖拽结束时换算为逻辑像素，随布局保存。旧记录缺少宽高时使用清单尺寸。
+
 ## 截图、贴图与录屏
 
 - `internal/app/capture.go` 统一处理托盘、快速访问和设置页入口。各功能有独立的 RegisterHotKey 标识，配置变更时检查冲突。旧设置在解码前补入 Capture 默认值，用户清空的键和关闭的指针选项仍然保留。
@@ -38,6 +40,10 @@
 `internal/search/provider` 选择 Everything 或本地实现。按 voidtools [SDK](https://www.voidtools.com/support/everything/sdk/) 的 IPC Query2W 定义发送有界请求，按关联标识校验响应、字节偏移和 UTF-16 长度。发生异常则降级到 SQLite，冷却后重试。未附带 DLL，不安装 Everything。Windows 目录通知与 IPC 封装在 `internal/platform/windows`。
 
 `internal/search/nativeindex` 在每个根目录使用一个递归异步 ReadDirectoryChangesW 句柄，按 220 毫秒窗口聚合，文件夹新增递归补扫，删除按路径边界移除。溢出和定期六小时校验会重新扫描；按批次限速、增量写入、使用临时已见集合删除失效记录。取消时发信号，取消并排空重叠 I/O 后再关句柄。目录项只记录路径、文件名、扩展名、大小、时间和派生拼音。
+
+## 快捷项右键操作
+
+`internal/platform/windows/shortcut_menu.go` 为原生启动器和 WebView2 面板生成同一份操作列表。启动器通过 Win32 弹出菜单处理鼠标和键盘，面板在自己的窗口中处理定位和焦点。面板只提交目录项 ID 和操作 ID，常驻进程重新查询目录并校验允许的操作。外部程序由原生选择器指定，目标路径按单个参数编码。普通文件使用 [SHOpenWithDialog](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shopenwithdialog) 提供系统打开方式。管理员运行需明确确认，只向 Windows 传入固定的 `runas` 操作。
 
 ## 应用、文件与网站图标
 
