@@ -194,9 +194,17 @@ func TestLifecyclePersistenceAndIsolation(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("not shown")
 	}
-	v := Placement{true, -1940, 55, 77}
+	v := Placement{Set: true, X: -1940, Y: 55, Opacity: 77, Width: 534, Height: 302}
 	w.emit(Event{Type: "placement", Placement: v})
-	w.emit(Event{Type: "placement", Placement: Placement{true, 0, 0, 101}})
+	w.emit(Event{Type: "placement", Placement: Placement{Set: true, Opacity: 101}})
+	w.emit(Event{Type: "placement", Placement: Placement{Set: true, Opacity: 90, Width: 536, Height: -1}})
+	occupied, err := m.occupied("hub.text")
+	if err != nil || len(occupied) != 1 || occupied[0] != v {
+		t.Fatal("lost resized footprint", occupied, err)
+	}
+	if w, h := (Placement{Width: 99999999}).Size(280, 182); w != 280 || h != 182 {
+		t.Fatal("invalid layout did not fall back to manifest")
+	}
 	const data = `{"text":"本机便签"}`
 	w.emit(Event{Type: "state", State: json.RawMessage(data)})
 	for _, invalid := range []string{"", "not json", `"` + strings.Repeat("X", MaxState) + `"`} {

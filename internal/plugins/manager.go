@@ -47,18 +47,37 @@ type Placement struct {
 	Set     bool
 	X, Y    int32
 	Opacity int
+	// Zero dimensions follow the manifest, including pre-resize layouts.
+	Width  int `json:",omitempty"`
+	Height int `json:",omitempty"`
 }
 
-type Footprint struct {
-	Placement
-	Width, Height int
+const (
+	MinWidgetWidth  = 240
+	MinWidgetHeight = 140
+	maxWidgetSize   = 16384
+)
+
+func (p Placement) validSize() bool {
+	return p.Width == 0 && p.Height == 0 ||
+		p.Width >= MinWidgetWidth && p.Width <= maxWidgetSize &&
+			p.Height >= MinWidgetHeight && p.Height <= maxWidgetSize
+}
+
+// Size returns the selected size in logical pixels. A malformed stored size
+// should never strand an otherwise valid widget outside the work area.
+func (p Placement) Size(width, height int) (int, int) {
+	if p.Width != 0 && p.validSize() {
+		return p.Width, p.Height
+	}
+	return width, height
 }
 
 type Boot struct {
 	Profile        string
 	ID, Name, Page string
 	Width, Height  int
-	Occupied       []Footprint
+	Occupied       []Placement
 	Restore        bool
 	Placement      Placement
 	State          json.RawMessage
@@ -319,13 +338,13 @@ func (m *Manager) Resume() {
 
 // Previously placed windows reserve their space even during startup, before
 // their child process has reported ready. Do not enumerate unrelated windows.
-func (m *Manager) occupied(id string) ([]Footprint, error) {
+func (m *Manager) occupied(id string) ([]Placement, error) {
 	rows, err := m.db.Query("SELECT id,placement FROM installed WHERE enabled=1 AND id<>? ORDER BY id", id)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Footprint
+	var out []Placement
 	for rows.Next() {
 		var key, raw string
 		if err := rows.Scan(&key, &raw); err != nil {
@@ -334,7 +353,8 @@ func (m *Manager) occupied(id string) ([]Footprint, error) {
 		var pos Placement
 		if json.Unmarshal([]byte(raw), &pos) == nil && (pos.Set || m.active[key] != nil) {
 			it := m.items[key]
-			out = append(out, Footprint{Placement: pos, Width: it.Width, Height: it.Height})
+			pos.Width, pos.Height = pos.Size(it.Width, it.Height)
+			out = append(out, pos)
 		}
 	}
 	return out, rows.Err()
@@ -485,7 +505,7 @@ func (m *Manager) event(id string, s *session, e Event) {
 		}
 	case "placement":
 		v := e.Placement
-		if !v.Set || v.Opacity < 20 || v.Opacity > 100 {
+		if !v.Set || v.Opacity < 20 || v.Opacity > 100 || !v.validSize() {
 			return
 		}
 		raw, _ := json.Marshal(v)

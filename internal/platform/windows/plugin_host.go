@@ -26,17 +26,21 @@ const (
 	pluginDrag          = win.WM_APP + 29
 	pluginFocus         = win.WM_APP + 30
 	pluginReceipt       = win.WM_APP + 31
+	pluginResize        = win.WM_APP + 32
+	pluginResetSize     = win.WM_APP + 33
 	noRedirectionBitmap = 0x00200000
 )
 
 type pluginWindow struct {
-	h       win.HWND
-	web     *edge.Chromium
-	boot    plugins.Boot
-	out     *json.Encoder
-	ready   bool
-	failed  bool
-	pending *plugins.Event
+	h        win.HWND
+	web      *edge.Chromium
+	boot     plugins.Boot
+	out      *json.Encoder
+	ready    bool
+	failed   bool
+	resizing bool
+	gesture  *resizeGesture
+	pending  *plugins.Event
 }
 
 // Each plugin has its own process and STA. This entry point never constructs
@@ -65,7 +69,7 @@ func RunPluginHost() error {
 		return errors.New("插件窗口注册失败")
 	}
 	defer unregister(class, inst)
-	p.h = win.CreateWindowEx(win.WS_EX_TOOLWINDOW|noRedirectionBitmap, class, str("Desktop Hub · "+p.boot.Name), win.WS_POPUP|win.WS_CLIPCHILDREN, 0, 0, 320, 200, 0, 0, inst, nil)
+	p.h = win.CreateWindowEx(win.WS_EX_TOOLWINDOW|noRedirectionBitmap, class, str("Desktop Hub · "+p.boot.Name), win.WS_POPUP|win.WS_THICKFRAME|win.WS_CLIPCHILDREN, 0, 0, 320, 200, 0, 0, inst, nil)
 	if p.h == 0 {
 		return errors.New("插件窗口创建失败")
 	}
@@ -180,6 +184,7 @@ func (p *pluginWindow) message(raw string) {
 		State   json.RawMessage
 		Request uint32
 		Value   int
+		X, Y    int32
 	}
 	if json.Unmarshal([]byte(raw), &msg) != nil {
 		return
@@ -209,6 +214,12 @@ func (p *pluginWindow) message(raw string) {
 		}
 	case "drag":
 		win.PostMessage(p.h, pluginDrag, 0, 0)
+	case "resize":
+		if msg.Value >= win.HTLEFT && msg.Value <= win.HTBOTTOMRIGHT && msg.X >= 0 && msg.Y >= 0 && msg.X <= 32767 && msg.Y <= 32767 {
+			win.PostMessage(p.h, pluginResize, uintptr(msg.Value), uintptr(msg.X)|uintptr(msg.Y)<<16)
+		}
+	case "resetSize":
+		win.PostMessage(p.h, pluginResetSize, 0, 0)
 	case "close":
 		win.PostMessage(p.h, win.WM_CLOSE, 0, 0)
 	case "opacity":
@@ -282,8 +293,9 @@ func (p *pluginWindow) position() {
 		var dy uint32
 		dpiForMonitor.Call(mon, 0, uintptr(unsafe.Pointer(&dpi)), uintptr(unsafe.Pointer(&dy)))
 	}
-	scale := func(n int) int32 { return int32(n * int(max(96, dpi)) / 96) }
-	w, h := min(scale(p.boot.Width), work.Right-work.Left), min(scale(p.boot.Height), work.Bottom-work.Top)
+	scale := func(n int) int32 { return widgetPixels(n, dpi) }
+	width, height := v.Size(p.boot.Width, p.boot.Height)
+	w, h := min(scale(width), work.Right-work.Left), min(scale(height), work.Bottom-work.Top)
 	x, y := v.X, v.Y
 	if !v.Set {
 		var occupied []win.RECT
@@ -346,6 +358,24 @@ func (p *pluginWindow) savePlacement() {
 
 func (p *pluginWindow) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 	switch msg {
+	case win.WM_NCCALCSIZE, win.WM_NCPAINT:
+		// Preserve the frameless transparent client while Windows handles
+		// the native sizing loop, cursor tracking and cancellation.
+		return 0
+	case win.WM_NCACTIVATE:
+		return 1
+	case win.WM_GETMINMAXINFO:
+		if l != 0 {
+			info := *(**win.MINMAXINFO)(unsafe.Pointer(&l))
+			p.trackLimits(h, info)
+		}
+		return 0
+	case win.WM_DPICHANGED:
+		if p.ready && l != 0 {
+			r := *(**win.RECT)(unsafe.Pointer(&l))
+			win.SetWindowPos(h, 0, r.Left, r.Top, r.Right-r.Left, r.Bottom-r.Top, win.SWP_NOZORDER|win.SWP_NOACTIVATE)
+		}
+		return 0
 	case win.WM_ERASEBKGND:
 		return 1
 	case win.WM_SIZE:
@@ -372,13 +402,26 @@ func (p *pluginWindow) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 	case pluginReceipt:
 		p.receipt(uint32(w), l == 1)
 		return 0
+	case win.WM_ENTERSIZEMOVE:
+		p.resizing = false
+	case win.WM_SIZING:
+		p.resizing = true
+		if p.gesture != nil && l != 0 {
+			var pt win.POINT
+			if win.GetCursorPos(&pt) {
+				r := *(**win.RECT)(unsafe.Pointer(&l))
+				*r = p.gesture.bounds(pt)
+				return 1
+			}
+		}
 	case win.WM_EXITSIZEMOVE:
 		var r win.RECT
-		if win.GetWindowRect(h, &r) {
-			p.boot.Placement.X, p.boot.Placement.Y = r.Left, r.Top
+		if p.ready && win.GetWindowRect(h, &r) {
+			p.captureBounds(r, win.GetDpiForWindow(h))
 			p.position()
 			p.savePlacement()
 		}
+		p.resizing = false
 	case win.WM_DISPLAYCHANGE, win.WM_SETTINGCHANGE:
 		if p.ready {
 			p.position()
@@ -391,8 +434,20 @@ func (p *pluginWindow) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 		p.position()
 		win.SetWindowPos(h, win.HWND_TOP, 0, 0, 0, 0, win.SWP_SHOWWINDOW|win.SWP_NOMOVE|win.SWP_NOSIZE)
 		win.SetForegroundWindow(h)
+	case pluginResize:
+		if p.ready && p.gesture == nil && win.IsWindowEnabled(h) && w >= win.HTLEFT && w <= win.HTBOTTOMRIGHT && win.GetKeyState(win.VK_LBUTTON) < 0 {
+			p.startResize(h, w, win.POINT{X: int32(uint16(l)), Y: int32(uint16(l >> 16))})
+		}
+		return 0
+	case pluginResetSize:
+		if p.ready && win.IsWindowEnabled(h) {
+			p.boot.Placement.Width, p.boot.Placement.Height = 0, 0
+			p.position()
+			p.savePlacement()
+		}
+		return 0
 	case pluginDrag:
-		if win.GetKeyState(win.VK_LBUTTON) < 0 {
+		if p.ready && win.IsWindowEnabled(h) && win.GetKeyState(win.VK_LBUTTON) < 0 {
 			win.ReleaseCapture()
 			win.SendMessage(h, win.WM_SYSCOMMAND, 0xf010+win.HTCAPTION, 0)
 		}

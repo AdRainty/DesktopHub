@@ -1,12 +1,56 @@
 package platform
 
 import (
+	"desktophub/internal/plugins"
 	"runtime"
 	"testing"
 
 	"github.com/lxn/win"
 	"github.com/wailsapp/go-webview2/pkg/edge"
 )
+
+func TestResizeGesture(t *testing.T) {
+	g := resizeGesture{initial: win.RECT{Left: -300, Top: 10, Right: 200, Bottom: 410}, press: win.POINT{X: -10, Y: 200},
+		limits: win.MINMAXINFO{PtMinTrackSize: win.POINT{X: 240, Y: 140}, PtMaxTrackSize: win.POINT{X: 800, Y: 650}}}
+	for _, tc := range []struct {
+		hit                      uintptr
+		left, top, right, bottom int32
+	}{
+		{win.HTLEFT, -280, 10, 200, 410}, {win.HTRIGHT, -300, 10, 220, 410},
+		{win.HTTOP, -300, 40, 200, 410}, {win.HTBOTTOM, -300, 10, 200, 440},
+		{win.HTTOPLEFT, -280, 40, 200, 410}, {win.HTTOPRIGHT, -300, 40, 220, 410},
+		{win.HTBOTTOMLEFT, -280, 10, 200, 440}, {win.HTBOTTOMRIGHT, -300, 10, 220, 440},
+	} {
+		g.hit = tc.hit
+		if r := g.bounds(win.POINT{X: 10, Y: 230}); r != (win.RECT{Left: tc.left, Top: tc.top, Right: tc.right, Bottom: tc.bottom}) {
+			t.Errorf("edge %d moved the wrong boundary: %+v", tc.hit, r)
+		}
+	}
+	g.hit = win.HTTOPLEFT
+	if r := g.bounds(win.POINT{X: 2000, Y: -2000}); r.Left != -40 || r.Top != -240 || r.Right != 200 || r.Bottom != 410 {
+		t.Fatal("size limits should keep the opposite corner anchored", r)
+	}
+}
+
+func TestWidgetResize(t *testing.T) {
+	p := pluginWindow{boot: plugins.Boot{Width: 320, Height: 248}}
+	r := win.RECT{Left: -1340, Top: 80, Right: -600, Bottom: 580}
+	p.captureBounds(r, 120)
+	v := &p.boot.Placement
+	if !v.Set || v.X != -1340 || v.Y != 80 || v.Width != 0 || v.Height != 0 {
+		t.Fatal("moving first window should preserve default size", *v)
+	}
+	p.resizing = true
+	p.captureBounds(r, 120)
+	if v.Width != 592 || v.Height != 400 || widgetPixels(v.Width, 120) != 740 || widgetPixels(v.Height, 144) != 600 {
+		t.Fatal("incorrect logical dimensions", *v)
+	}
+	p.resizing = false
+	p.captureBounds(win.RECT{Right: 480, Bottom: 320}, 96)
+	if v.Width != 592 || v.Height != 400 || v.X != 0 || v.Y != 0 {
+		t.Fatal("new display should retain preferred size", *v)
+	}
+}
 
 func TestWidgetModalFocus(t *testing.T) {
 	runtime.LockOSThread()

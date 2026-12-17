@@ -183,3 +183,36 @@ window.addEventListener("load", async () => {
 	m.Resume()
 	awaitSaved(t, m, id, func(raw string) bool { return raw == `{"restored":true}` })
 }
+
+func TestWidgetResizedViewport(t *testing.T) {
+	dir, source := t.TempDir(), t.TempDir()
+	const id = "sample.size"
+	m := openTest(t, dir)
+	writePlugin(t, source, metadata(id, "1.0.0"), `<script>
+window.addEventListener("load", () => {
+  const observer = new ResizeObserver(() => {
+    if (Math.abs(innerWidth-538)<=2 && Math.abs(innerHeight-328)<=2) {
+      observer.disconnect()
+      hub.save({fits:true})
+    } else {
+      hub.save({width:innerWidth,height:innerHeight})
+    }
+  })
+  observer.observe(document.documentElement)
+})
+</script>`)
+	p, err := m.Inspect(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	act(t, m, "import", p.Digest)
+	layout, _ := json.Marshal(Placement{Set: true, X: 10, Y: 10, Width: 540, Height: 368, Opacity: 90})
+	if _, err = m.db.Exec("UPDATE installed SET enabled=1,placement=? WHERE id=?", string(layout), id); err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
+	m = openTest(t, dir)
+	useRealHost(t, m, false)
+	m.Resume()
+	awaitSaved(t, m, id, func(raw string) bool { return raw == `{"fits":true}` })
+}

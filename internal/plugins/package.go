@@ -106,7 +106,7 @@ func parse(meta, page []byte) (Package, error) {
 		return p, errors.New("请使用三段数字版本号，例如 1.2.0")
 	case !label(p.Name, 36) || !label(p.Author, 48) || !label(p.Description, 180) || !label(p.Category, 12):
 		return p, errors.New("插件名称、作者、描述或分类缺失、过长或含有控制字符")
-	case p.Width < 240 || p.Width > 1000 || p.Height < 140 || p.Height > 820:
+	case p.Width < MinWidgetWidth || p.Width > 1000 || p.Height < MinWidgetHeight || p.Height > 820:
 		return p, errors.New("窗口宽度须在 240–1000 之间，高度须在 140–820 之间")
 	case len(page) > maxPage || len(bytes.TrimSpace(page)) == 0 || !utf8.Valid(page) || bytes.IndexByte(page, 0) >= 0:
 		return p, errors.New("index.html 必须是非空的 UTF-8 文本，最大 192 KiB")
