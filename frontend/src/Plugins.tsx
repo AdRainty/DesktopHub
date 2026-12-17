@@ -3,6 +3,7 @@ import {
   ArrowUpFromLine,
   BadgeCheck,
   Blocks,
+  Globe2,
   ChartNoAxesColumn,
   ChevronRight,
   Clock3,
@@ -42,6 +43,10 @@ type Entry = {
   update?: string;
   issue?: string;
   previous?: string;
+  connection?: {
+    tokenHeader: string;
+    routes: { name: string; method: string; channel: string; path: string }[];
+  };
 };
 type View = "builtin" | "installed" | "running";
 type Popup =
@@ -59,11 +64,21 @@ const symbols: Record<string, typeof Clock3> = {
 
 function Badge({ entry }: { entry: Entry }) {
   const Icon =
-    entry.source === "builtin" ? symbols[entry.id] || Blocks : Blocks;
+    entry.source === "builtin"
+      ? symbols[entry.id] || Blocks
+      : entry.connection
+        ? Globe2
+        : Blocks;
   return (
     <span
       className="plugin-icon"
-      data-art={entry.source === "builtin" ? entry.id : "local"}
+      data-art={
+        entry.source === "builtin"
+          ? entry.id
+          : entry.connection
+            ? "connection"
+            : "local"
+      }
     >
       <Icon strokeWidth={1.9} />
     </span>
@@ -157,11 +172,32 @@ function Metadata({
           <code>{e.sha256}</code>
         </details>
       )}
+      {e.connection && (
+        <>
+          <div className="plugin-notice">
+            授权后，插件可通过 API 令牌和独立网页登录会话读写所选站点。
+          </div>
+          <details className="plugin-routes">
+            <summary>查看申请的 {e.connection.routes.length} 个接口</summary>
+            <div className="plugin-route-list">
+              {e.connection.routes.map((r) => (
+                <div className="plugin-route" key={r.name}>
+                  <span>{r.channel === "web" ? "网页登录" : "API"}</span>
+                  <b>{r.method}</b>
+                  <code>{r.path}</code>
+                </div>
+              ))}
+            </div>
+          </details>
+        </>
+      )}
       {review ? (
-        <div className="plugin-notice">
-          {e.previous
-            ? "新版会替换已安装的代码，保留原有数据和窗口位置。"
-            : "安装只会在本机保存插件副本。"}
+        <div className={e.connection ? "plugin-trust" : "plugin-notice"}>
+          {e.previous && e.connection
+            ? "更新保留窗口位置。首次启用新版时，可确认沿用原配置、已保存的令牌和网页登录会话。"
+            : e.previous
+              ? "新版会替换已安装的代码，保留原有数据和窗口位置。"
+              : "安装只会在本机保存插件副本。"}
           启用后会运行包内脚本，作者信息由插件自行声明，请只安装信任的内容。
         </div>
       ) : (
@@ -627,6 +663,7 @@ export function Plugins() {
               <p>
                 确定卸载「{entry.name}
                 」？此操作会清除这个插件的本地内容和窗口设置，无法撤销。原始导入文件会保留。
+                {entry.connection && "授权连接和专用登录会话也会清除。"}
               </p>
               <div className="plugin-ops">
                 <button disabled={!!busy} onClick={dismiss}>

@@ -2,8 +2,8 @@
 1 ICON "hub.ico"
 2 ICON "record.ico"
 1 VERSIONINFO
-FILEVERSION 1,2,2,0
-PRODUCTVERSION 1,2,2,0
+FILEVERSION 1,3,1,0
+PRODUCTVERSION 1,3,1,0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -13,8 +13,8 @@ BEGIN
   BEGIN
    VALUE "FileDescription", "Desktop Hub"
    VALUE "ProductName", "Desktop Hub"
-   VALUE "FileVersion", "1.2.2"
-   VALUE "ProductVersion", "1.2.2"
+   VALUE "FileVersion", "1.3.1"
+   VALUE "ProductVersion", "1.3.1"
    VALUE "OriginalFilename", "DesktopHub.exe"
   END
  END

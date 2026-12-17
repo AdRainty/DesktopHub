@@ -16,9 +16,19 @@
 - `internal/plugins` 使用 `go:embed` 装载内置目录。外部内容只能通过面板原生选择器手动导入。常驻进程在本机路径校验后限量读取清单与自包含页面，ZIP 在内存中读取，目录通过 `os.OpenRoot` 限定文件范围。清单按规定字段和类型解析，禁止覆盖 `hub.` 命名空间。预览只返回元数据，将确认绑定到内存快照。内容标识为规范化清单 JSON、单个零字节和页面 UTF-8 内容的 SHA-256。
 - 独立的 `plugins.db` 由 `internal/plugins/schema.sql` 初始化。安装、更新和删除分别由单条 SQLite 语句完成，按 ID 保存代码副本、版本、来源、启用状态、位置和私有 JSON。启用前重算内容标识。数据库打开失败时记录错误，保留托盘与其他模块。常规设置和用户数据备份均不导出脚本。
 - 每个插件通过固定参数 `--plugin-host` 启动本程序。常驻进程持有会话、超时和取消句柄，使用匿名管道传递启动数据和窗口命令。回传只接受就绪、脚本错误、位置和状态，目标 ID 由会话确定。停用和退出时关闭输入管道并等待最后的数据写入，超时取消。正常退出程序保留启用状态，单独关闭窗口或异常退出则停用。新窗口避让其他已启用插件的保存位置，重启恢复时使用工作区坐标约束。
-- `internal/platform/windows/plugin_host.go` 使用 go-webview2 直接承载本机页面，独立于面板的 Wails API。工具窗不置顶，不注入 Explorer。插件脚本在仅允许脚本运行的沙箱 iframe 中执行，采用独立的不透明来源。外层检查消息来源、类型与数据大小，禁用宿主对象，拒绝权限请求，用内容安全策略和资源拦截限制网络访问。插件通过 `hub.save` 提交自己的状态，宿主合并 200 毫秒内的连续写入。依然需要信任插件来源，校验值不能代替作者认证。设计参考 [WebView2 安全建议](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/security)和 [iframe 沙箱说明](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe)。
+- `internal/platform/windows/plugin_host.go` 使用 go-webview2 直接承载本机页面，独立于面板的 Wails API。工具窗不置顶，不注入 Explorer。插件脚本在仅允许脚本运行的沙箱 iframe 中执行，采用独立的不透明来源。外层检查消息来源、类型与数据大小，禁用宿主对象，拒绝权限请求，用内容安全策略和资源拦截限制网络访问。离线插件通过 `hub.save` 提交自己的状态，宿主合并 200 毫秒内的连续写入。依然需要信任插件来源，校验值不能代替作者认证。设计参考 [WebView2 安全建议](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/security)和 [iframe 沙箱说明](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/iframe)。
 
 - `hub.saveAndWait` 为需要持久化结果的页面返回写入回执。插件管理器按所属会话回传请求编号和成功与否，WebView2 只在窗口线程接收确认。模态文件框关闭时延后核对窗口是否可用和拥有焦点。窗口尺寸在系统拖拽结束时换算为逻辑像素，随布局保存。旧记录缺少宽高时使用清单尺寸。
+
+### 连接型插件与主题
+
+`apiVersion: 2` 的本地 HTML 包在清单中声明有限个 HTTPS 路由。插件市场预览请求方法、路径及通道。`internal/connection` 校验服务地址、路由模板及参数，限定 JSON 大小，拒绝任意请求头和重定向。升级时跳过已移出目录的内置包，保留原文件供旧版使用。
+
+插件使用 `hub.connect` 串行调用。宿主页面持有一次启动有效的授权标记，授权框在沙箱外显示目标站点，接受真实点击并单独传递令牌。连接设置和用户选择记住的令牌经当前用户 DPAPI 加密后原子写入。包内容摘要改变时，旧配置留在加密文件中。宿主先展示站点和授权提示，插件尚无服务访问权限。用户点击「沿用配置」后，宿主只使用原站点及身份，将设置及原会话绑定至新版摘要。选「重新设置」不复用授权，新的设置成功保存后才替换旧配置。更改站点、API 根路径、登录路径或账户会分配新的会话并取消旧令牌复用。连接型插件没有 `hub.save` 或 `hub.saveAndWait`，请求正文和结果只在内存中传递，宿主不将它们写入插件状态。
+
+网页通道使用专用 WebView2 用户目录。交互登录时禁用 Web 消息和宿主对象，允许 HTTPS 同窗跳转，在原生标题栏显示实际站点。每笔网页请求使用一次性同源文档，浏览器自行发送同源凭据。宿主核验来源与当前文档，插件只能获得响应状态和 JSON 内容。OpenAPI 通道使用独立的 Go HTTP 客户端，不共享浏览器 Cookie。取消插件时中止等待并释放窗口。设计参考 [WebView2 用户数据目录](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/user-data-folder)。
+
+启动时将应用主题随窗口参数传给子进程。通用设置变更时，现有管道发送新的主题值。HTML 宿主在跟随系统时监听 `prefers-color-scheme`，将最终的 `light` 或 `dark` 写入页面根元素的 `data-theme`。切换主题不重载页面。
 
 ## 截图、贴图与录屏
 

@@ -17,6 +17,7 @@ func (h *Hub) startPlugins() {
 		return
 	}
 	h.plugins = m
+	m.SetTheme(h.cfg.Theme)
 	m.Resume()
 }
 

@@ -29,6 +29,31 @@
   .edge[data-hit="17"]{bottom:0;right:0;cursor:nwse-resize}
   .edge[data-hit="17"]::before{content:"";position:absolute;left:1px;top:1px;width:8px;height:8px;background:linear-gradient(135deg,transparent 35%,#dfeaff70 36% 47%,transparent 48% 64%,#dfeaff70 65% 76%,transparent 77%)}
   #issue{display:none;position:absolute;left:8px;right:8px;bottom:8px;text-align:center;font-size:12px;background:#802631;padding:5px;border-radius:6px}
+  body.service{border:1px solid #dae4f1;background:rgba(255,255,255,var(--opacity));color:#52647e;border-radius:12px}
+  .service header{height:32px;padding:5px 9px 1px 14px}
+  .service #drag:before{background:radial-gradient(circle,#92a2b8 1px,transparent 1.3px) 0 0/4px 5px}
+  .service #title{font-size:12px;font-weight:400}
+  .service button{color:#60738c}
+  .service button:hover{background:#eaf2fc;color:#175ba2}
+  .service #opacity{accent-color:#347ad5}
+  #grant{width:min(445px,94vw);max-height:94vh;overflow:auto;box-sizing:border-box;border:1px solid #c9d8e9;border-radius:12px;padding:16px 18px;color:#142c4d;box-shadow:0 12px 40px #344c7038}
+  #grant::backdrop{background:#18335855}
+  #grant strong{font-size:16px}
+  #grant p{margin:7px 0;color:#4e617a}
+  #endpoints{padding:8px;background:#f3f7fc;white-space:pre-line;overflow-wrap:anywhere;border-radius:6px}
+  #grant button{font-size:13px;line-height:30px;width:auto;padding:0 12px;color:#4c6688;background:#f1f5fa}
+  #grant #allow{background:#096bd6;color:white}
+  #grant input[type=password]{display:block;border:1px solid #c2d1e5;border-radius:6px;width:100%;margin:5px 0 9px;padding:8px}
+  #grant label{display:flex;align-items:center;gap:4px}
+  #grant footer{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
+  html[data-theme=dark] body.service{background:rgba(23,31,45,var(--opacity));border-color:#344359;color:#b6c6df}
+  html[data-theme=dark] .service button{color:#c3d5ef}
+  html[data-theme=dark] .service button:hover{background:#30435f;color:#fff}
+  html[data-theme=dark] #grant{background:#1d293d;color:#f1f5fb;border-color:#475971;color-scheme:dark}
+  html[data-theme=dark] #grant p{color:#b3c7dd}
+  html[data-theme=dark] #grant #endpoints,html[data-theme=dark] #grant #decline{background:#2a3b57;color:#d7e7ff}
+  html[data-theme=dark] #grant #allow{color:white}
+  html[data-theme=dark] #grant #accessKey{border-color:#526179;background:#162034;color:#f1f5fb}
 </style>
 <header>
   <div id="drag" title="按住拖动"><span id="title"></span></div>
@@ -40,6 +65,17 @@
 </header>
 <div id="viewport"><iframe id="content" title="插件内容" sandbox="allow-scripts" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; fullscreen 'none'"></iframe></div>
 <div id="issue" role="alert">插件脚本出错</div>
+<dialog id="grant" aria-labelledby="grantTitle">
+  <strong id="grantTitle">允许插件连接站点</strong>
+  <p id="grantInfo"></p>
+  <div id="endpoints"></div>
+  <p id="routeInfo"></p>
+  <label for="accessKey">API 令牌</label>
+  <input id="accessKey" type="password" autocomplete="new-password" maxlength="8192" spellcheck="false">
+  <label><input id="keepKey" type="checkbox"> 在此 Windows 账户加密保存令牌</label>
+  <p>仅授权你信任的插件与站点。独立登录窗口管理网页登录状态。</p>
+  <footer><button id="decline">取消</button><button id="allow">允许并保存</button></footer>
+</dialog>
 <template id="base">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">
   <style>
@@ -59,8 +95,19 @@
 (()=>{
   "use strict";
   const boot=__DESKTOP_HUB_PLUGIN__;
+  const service=!!boot.Connection;
+  if(service)document.body.classList.add('service');
   const send=message=>window.chrome.webview.postMessage(JSON.stringify(message));
   const frame=document.getElementById('content');
+  const media=matchMedia('(prefers-color-scheme: dark)');
+  let theme=boot.Theme||'system';
+  function updateTheme(){
+    const value=theme==='system'?(media.matches?'dark':'light'):theme;
+    document.documentElement.dataset.theme=value;
+    frame.contentWindow?.postMessage({type:'theme',value},'*');
+  }
+  media.addEventListener('change',updateTheme);
+  updateTheme();
   // Keep the resize hit regions above the sandbox. Only the trusted frame
   // can start a native drag. Values are Win32 HTLEFT ... HTBOTTOMRIGHT.
   for(let value=10;value<=17;value++){
@@ -85,7 +132,22 @@
     frame.style.transform=scale<1?'scale('+scale+')':'none';
   }).observe(document.getElementById('viewport'));
   window.chrome.webview.addEventListener('message',event=>{
-    // WebView2 also echoes outbound JSON. Only forward a storage receipt.
+    if(typeof event.data==='string'&&/^theme:(light|dark|system)$/.test(event.data)){
+      theme=event.data.slice(6);
+      updateTheme();
+      return;
+    }
+    // WebView2 echoes outbound JSON too. Only relay framed replies.
+    if(service && typeof event.data==='string' && event.data.startsWith('service:')){
+      const packet=JSON.parse(event.data.slice(8));
+      if(packet.reply?.offer){
+        if(skipResume) blankConnection(packet.request);
+        else if(!opening) showGrant(packet.request,packet.reply.offer,true);
+        return;
+      }
+      frame.contentWindow.postMessage({type:'service',...packet},'*');
+      return;
+    }
     const match=typeof event.data==='string' && /^(saved|rejected):([1-9]\d{0,9})$/.exec(event.data);
     if (match) frame.contentWindow.postMessage({type:'receipt',request:+match[2],saved:match[1]==='saved'},'*');
   });
@@ -95,35 +157,103 @@
     opacity.title='背景不透明度 '+opacity.value+'%';
   };
   document.getElementById('title').textContent=boot.Name;
-  opacity.value=boot.Placement.Opacity||86;
+  opacity.value=boot.Placement.Opacity||(service?98:86);
   update();
   opacity.oninput=update;
   opacity.onchange=()=>send({type:'opacity',value:+opacity.value});
   document.getElementById('drag').onmousedown=e=>{if(e.button===0){e.preventDefault();send({type:'drag'})}};
   document.getElementById('close').onclick=()=>send({type:'close'});
+  // The origin approval and credential input live outside the sandbox.
+  // Only a trusted click here attaches the one-process permit. Never send
+  // the permit, token, session profile, or browser cookies to the iframe.
+  const grant=document.getElementById('grant'), access=document.getElementById('accessKey'), keep=document.getElementById('keepKey');
+  let opening,skipResume=false;
+  function blankConnection(request){
+    frame.contentWindow.postMessage({type:'service',request,reply:{ok:true,config:{},hasToken:false}},'*');
+  }
+  function deny(){
+    if(!opening)return;
+    const {request,resume}=opening;
+    opening=null;access.value='';grant.close();
+    if(resume){
+      skipResume=true;
+      blankConnection(request);
+      return;
+    }
+    frame.contentWindow.postMessage({type:'service',request,reply:{ok:false,message:'已取消站点授权'}},'*');
+  }
+  document.getElementById('decline').onclick=deny;
+  grant.oncancel=e=>{e.preventDefault();deny()};
+  document.getElementById('allow').onclick=e=>{
+    if(!e.isTrusted || !opening)return;
+    const {request,config,resume}=opening;
+    opening=null;
+    const data=resume?{op:'resume',config:{remember:keep.checked}}:{op:'configure',config:{...config,remember:keep.checked}};
+    send({type:'service',request,data,permit:boot.Permit,token:access.value});
+    access.value='';grant.close();
+  };
+  function connect(request,data){
+    if(opening || !data)return;
+    if(data.op!=='configure'){
+      send({type:'service',request,data});
+      return;
+    }
+    const c=data.config||{};
+    const config={site:c.site,api:c.api,loginPath:c.loginPath,account:c.account,options:c.options};
+    if(![config.site,config.api].every(s=>typeof s==='string' && s.length<=512 && /^https:\/\/[A-Za-z0-9.\-]+(?::[0-9]+)?(?:\/[A-Za-z0-9._~-]*)*$/.test(s))) {
+      opening=null;
+      frame.contentWindow.postMessage({type:'service',request,reply:{ok:false,message:'请检查网页站点和 API 地址，均须使用 HTTPS'}},'*');
+      return;
+    }
+    showGrant(request,{...config,remember:c.remember===true},false);
+  }
+  function showGrant(request,config,resume){
+    opening={request,config,resume};
+    document.getElementById('grantTitle').textContent=resume?'沿用上个版本的配置？':'允许插件连接站点';
+    document.getElementById('grantInfo').textContent=resume
+      ?'新版「'+boot.Name+'」将沿用原设置和专用网页登录会话，可通过已声明的接口读写以下站点。'
+      :'「'+boot.Name+'」将通过已声明的接口读取和写入数据。';
+    document.getElementById('allow').textContent=resume?'沿用配置':'允许并保存';
+    document.getElementById('decline').textContent=resume?'重新设置':'取消';
+    document.getElementById('endpoints').textContent='网页  '+config.site+'\nAPI　'+config.api;
+    document.getElementById('routeInfo').textContent='令牌由 Desktop Hub 通过 '+boot.Connection.tokenHeader+' 发送到上面的 API 地址。';
+    access.value='';
+    access.placeholder=resume?(config.remembered?'已加密保存，留空沿用':'上次未保存令牌，需要时请填写'):'连接与身份不变时留空沿用';
+    keep.checked=resume?config.remembered:config.remember;
+    grant.showModal();
+    if(!resume||!config.remembered)access.focus();
+  }
   let ready=false,reported=false;
   window.addEventListener('message',event=>{
     if (event.source!==frame.contentWindow || event.origin!=='null') return;
     const data=event.data;
-    if(data?.type==='ready'&&!ready){ready=true;send({type:'ready'})}
+    if(data?.type==='ready'&&!ready){ready=true;updateTheme();send({type:'ready'})}
     if(data?.type==='error'&&!reported){
       reported=true;document.querySelector('#issue').style.display='block';
       send({type:'error'});
     }
-    if (data?.type==='save' && typeof data.value==='string' && data.value.length<=32768) {
+    if(service && data?.type==='service' && Number.isInteger(data.request) && data.request>0 && data.request<=0xffffffff){
+      connect(data.request,data.data);
+    }
+    if (!service && data?.type==='save' && typeof data.value==='string' && data.value.length<=32768) {
       const request=Number.isInteger(data.request) && data.request>0 && data.request<=0xffffffff ? data.request : 0;
       try{send({type:'state',state:JSON.parse(data.value),request})}catch{}
     }
   });
   // Keep the SDK in the opaque sandbox. Only JSON data crosses the frame
   // boundary. The plugin page is never interpolated in the parent's markup.
-  function installSDK(state) {
+  function installSDK(state,allowPreset,theme) {
+    document.documentElement.dataset.theme=theme;
+    window.addEventListener('message',event=>{
+      if(event.source!==parent||event.data?.type!=='theme'||!['dark','light'].includes(event.data.value))return;
+      document.documentElement.dataset.theme=event.data.value;
+    });
     function send(type,value,request){parent.postMessage({type,value,request},'*')}
     window.addEventListener('error',()=>send('error'));
     window.addEventListener('unhandledrejection',()=>send('error'));
     window.addEventListener('DOMContentLoaded',()=>send('ready'),{once:true});
     window.addEventListener('click',e=>{
-      if(e.target.closest?.('a, input[type=file]'))e.preventDefault();
+      if(e.target.closest?.(allowPreset?'a':'a, input[type=file]'))e.preventDefault();
     },true);
     let serial=0, pending;
     window.addEventListener('message',event=>{
@@ -156,12 +286,35 @@
         });
       }
     };
+    if(allowPreset){
+      delete hub.save;
+      delete hub.saveAndWait;
+      let inFlight;
+      window.addEventListener('message',event=>{
+        const message=event.data;
+        if(event.source!==parent||!inFlight||message?.type!=='service'||message.request!==inFlight.request)return;
+        const resolve=inFlight.resolve;
+        inFlight=null;
+        resolve(message.reply);
+      });
+      hub.connect=async data=>{
+        if(inFlight)throw new Error('请等待上一次连接操作结束');
+        if(!data||typeof data.op!=='string')throw new Error('插件连接参数不正确');
+        const request=serial=serial%0xffffffff+1;
+        const packet={type:'service',data,request};
+        if(new TextEncoder().encode(JSON.stringify(packet)).length>21000)throw new Error('请求内容过长');
+        return new Promise(resolve=>{
+          inFlight={request,resolve};
+          parent.postMessage(packet,'*');
+        });
+      };
+    }
     Object.defineProperty(window,'hub',{value:Object.freeze(hub)});
   }
   const state=JSON.stringify(boot.State).replace(/</g,'\\u003c');
   const base=document.getElementById('base').innerHTML;
   frame.srcdoc='<!doctype html><meta charset="utf-8">'+base+
-    '<script>('+installSDK.toString()+')('+state+')<\/script>'+boot.Page;
+    '<script>('+installSDK.toString()+')('+state+','+service+','+JSON.stringify(document.documentElement.dataset.theme)+')<\/script>'+boot.Page;
 })();
 </script>
 </html>

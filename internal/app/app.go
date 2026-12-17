@@ -193,6 +193,9 @@ func (h *Hub) save(c config.Settings) error {
 	}
 	prev := h.cfg
 	h.cfg = c
+	if h.plugins != nil && prev.Theme != c.Theme {
+		h.plugins.SetTheme(c.Theme)
+	}
 	if w := h.quick.window; w != nil {
 		if w.Icons != nil && prev.WebsiteIcons != c.WebsiteIcons {
 			w.Icons.SetOnline(c.WebsiteIcons)

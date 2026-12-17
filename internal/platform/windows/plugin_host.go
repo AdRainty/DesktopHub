@@ -16,6 +16,7 @@ import (
 	"github.com/go-ole/go-ole"
 	"github.com/lxn/win"
 	"github.com/wailsapp/go-webview2/pkg/edge"
+	"golang.org/x/sys/windows"
 )
 
 //go:embed plugin_host.html
@@ -28,12 +29,16 @@ const (
 	pluginReceipt       = win.WM_APP + 31
 	pluginResize        = win.WM_APP + 32
 	pluginResetSize     = win.WM_APP + 33
+	pluginTheme         = win.WM_APP + 34
+	pluginServiceCall   = win.WM_APP + 35
+	pluginServiceReply  = win.WM_APP + 36
 	noRedirectionBitmap = 0x00200000
 )
 
 type pluginWindow struct {
 	h        win.HWND
 	web      *edge.Chromium
+	link     *serviceBridge
 	boot     plugins.Boot
 	out      *json.Encoder
 	ready    bool
@@ -80,6 +85,12 @@ func RunPluginHost() error {
 	}()
 	p.position()
 	p.boot.Occupied = nil
+	if p.boot.Connection != nil {
+		if err := p.openService(); err != nil {
+			return err
+		}
+		defer p.link.close()
+	}
 	if err := p.load(); err != nil {
 		return err
 	}
@@ -88,7 +99,15 @@ func RunPluginHost() error {
 	go func() {
 		var action string
 		for dec.Decode(&action) == nil {
-			if action == "show" {
+			if action == "theme:light" || action == "theme:dark" || action == "theme:system" {
+				var mode uintptr
+				if action == "theme:light" {
+					mode = 1
+				} else if action == "theme:dark" {
+					mode = 2
+				}
+				win.PostMessage(h, pluginTheme, mode, 0)
+			} else if action == "show" {
 				win.PostMessage(h, pluginShow, 0, 0)
 			} else if kind, number, ok := strings.Cut(action, ":"); ok && (kind == "saved" || kind == "rejected") {
 				id, err := strconv.ParseUint(number, 10, 32)
@@ -175,39 +194,55 @@ func (p *pluginWindow) load() error {
 	return nil
 }
 
+func (p *pluginWindow) showReady() {
+	if !p.ready {
+		// Show without taking focus. The first ShowWindow may inherit a
+		// hidden startup mode from a background launch of the main app.
+		z := win.HWND(win.HWND_TOP)
+		if p.boot.Restore {
+			z = win.HWND_BOTTOM
+		}
+		if !win.SetWindowPos(p.h, z, 0, 0, 0, 0, win.SWP_SHOWWINDOW|win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_NOACTIVATE) || p.web.Show() != nil {
+			p.failed = true
+			win.PostMessage(p.h, win.WM_CLOSE, 0, 0)
+			return
+		}
+		p.web.Resize()
+		p.ready = true
+		p.postString("theme:" + p.boot.Theme)
+		if p.link != nil {
+			win.SetTimer(p.h, 2, 1800, 0)
+		}
+		p.savePlacement()
+		p.send(plugins.Event{Type: "ready"})
+	}
+}
+
 func (p *pluginWindow) message(raw string) {
 	if len(raw) > plugins.MaxState+100 {
 		return
 	}
 	var msg struct {
-		Type    string
-		State   json.RawMessage
-		Request uint32
-		Value   int
-		X, Y    int32
+		Type          string
+		State         json.RawMessage
+		Data          json.RawMessage
+		Request       uint32
+		Permit, Token string
+		Value         int
+		X, Y          int32
 	}
 	if json.Unmarshal([]byte(raw), &msg) != nil {
 		return
 	}
 	switch msg.Type {
-	case "ready":
-		if !p.ready {
-			// Show without taking focus. The first ShowWindow may inherit a
-			// hidden startup mode from a background launch of the main app.
-			z := win.HWND(win.HWND_TOP)
-			if p.boot.Restore {
-				z = win.HWND_BOTTOM
+	case "service":
+		if p.link != nil && msg.Request != 0 {
+			if rejected := p.link.handle(msg.Request, msg.Data, msg.Permit, msg.Token); rejected != "" {
+				p.postString(rejected)
 			}
-			if !win.SetWindowPos(p.h, z, 0, 0, 0, 0, win.SWP_SHOWWINDOW|win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_NOACTIVATE) || p.web.Show() != nil {
-				p.failed = true
-				win.PostMessage(p.h, win.WM_CLOSE, 0, 0)
-				return
-			}
-			p.web.Resize()
-			p.ready = true
-			p.savePlacement()
-			p.send(plugins.Event{Type: "ready"})
 		}
+	case "ready":
+		p.showReady()
 	case "error":
 		if !p.failed {
 			p.send(plugins.Event{Type: "error"})
@@ -228,7 +263,7 @@ func (p *pluginWindow) message(raw string) {
 			p.savePlacement()
 		}
 	case "state":
-		if len(msg.State) > 0 && len(msg.State) <= plugins.MaxState {
+		if p.link == nil && len(msg.State) > 0 && len(msg.State) <= plugins.MaxState {
 			// Bound disk writes during typing. The last value is also flushed on close.
 			if p.pending == nil {
 				win.SetTimer(p.h, 1, 200, 0)
@@ -257,7 +292,18 @@ func (p *pluginWindow) flush() {
 // Return only the result and a numeric request ID, never a database error or
 // any other plugin's data. WebView2 objects must be accessed on the UI thread.
 func (p *pluginWindow) receipt(request uint32, saved bool) {
-	if p.web == nil || request == 0 {
+	if request == 0 {
+		return
+	}
+	kind := "rejected:"
+	if saved {
+		kind = "saved:"
+	}
+	p.postString(kind + strconv.FormatUint(uint64(request), 10))
+}
+
+func (p *pluginWindow) postString(data string) {
+	if p.web == nil {
 		return
 	}
 	view, err := p.web.GetController().GetCoreWebView2()
@@ -265,17 +311,16 @@ func (p *pluginWindow) receipt(request uint32, saved bool) {
 		return
 	}
 	defer view.Release()
-	kind := "rejected:"
-	if saved {
-		kind = "saved:"
-	}
-	_ = view.PostWebMessageAsString(kind + strconv.FormatUint(uint64(request), 10))
+	_ = view.PostWebMessageAsString(data)
 }
 
 func (p *pluginWindow) position() {
 	v := &p.boot.Placement
 	if v.Opacity < 20 || v.Opacity > 100 {
 		v.Opacity = 86
+		if p.boot.Connection != nil {
+			v.Opacity = 98
+		}
 	}
 	pt := win.POINT{X: v.X, Y: v.Y}
 	if !v.Set {
@@ -378,6 +423,15 @@ func (p *pluginWindow) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 		return 0
 	case win.WM_ERASEBKGND:
 		return 1
+	case win.WM_ACTIVATE:
+		if p.link != nil && p.ready {
+			if uint16(w) == win.WA_INACTIVE {
+				win.SetTimer(h, 2, 1800, 0)
+			} else {
+				win.KillTimer(h, 2)
+				serviceMemoryTarget(p.web, false)
+			}
+		}
 	case win.WM_SIZE:
 		if p.web != nil {
 			p.web.Resize()
@@ -399,8 +453,21 @@ func (p *pluginWindow) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 			_ = p.web.GetController().MoveFocus(edge.COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
 		}
 		return 0
+	case pluginTheme:
+		if w <= 2 {
+			p.boot.Theme = [3]string{"system", "light", "dark"}[w]
+			if p.ready {
+				p.postString("theme:" + p.boot.Theme)
+			}
+		}
+		return 0
 	case pluginReceipt:
 		p.receipt(uint32(w), l == 1)
+		return 0
+	case pluginServiceCall, pluginServiceReply:
+		if p.link != nil {
+			p.link.dispatch(p, msg)
+		}
 		return 0
 	case win.WM_ENTERSIZEMOVE:
 		p.resizing = false
@@ -452,16 +519,38 @@ func (p *pluginWindow) proc(h win.HWND, msg uint32, w, l uintptr) uintptr {
 			win.SendMessage(h, win.WM_SYSCOMMAND, 0xf010+win.HTCAPTION, 0)
 		}
 	case win.WM_TIMER:
+		if p.link != nil && w == 2 {
+			win.KillTimer(h, 2)
+			if win.GetForegroundWindow() != h {
+				serviceMemoryTarget(p.web, true)
+			}
+			return 0
+		}
 		if w == 1 {
 			p.flush()
 			return 0
 		}
 	case win.WM_CLOSE:
+		var browsers []windows.Handle
+		if p.link != nil {
+			if p.link.browser.embedding {
+				// Embed runs a nested WebView2 message pump. Defer destruction.
+				p.link.closing = true
+				p.link.cancel()
+				return 0
+			}
+			browsers = []windows.Handle{serviceBrowserHandle(p.web), serviceBrowserHandle(p.link.browser.web)}
+			p.link.close()
+		}
 		p.flush()
 		if p.web != nil {
 			p.web.ShuttingDown()
+			if p.link != nil {
+				(*webCOM)(unsafe.Pointer(p.web.GetController())).call(controllerClose)
+			}
 		}
 		win.DestroyWindow(h)
+		waitServiceBrowsers(browsers...)
 		return 0
 	case win.WM_DESTROY:
 		p.h = 0

@@ -8,12 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"desktophub/internal/connection"
 	_ "modernc.org/sqlite"
 )
 
@@ -76,9 +78,13 @@ func (p Placement) Size(width, height int) (int, int) {
 type Boot struct {
 	Profile        string
 	ID, Name, Page string
+	Theme          string
 	Width, Height  int
 	Occupied       []Placement
 	Restore        bool
+	Connection     *connection.Policy `json:",omitempty"`
+	Digest         string             `json:",omitempty"`
+	Permit         string             `json:",omitempty"`
 	Placement      Placement
 	State          json.RawMessage
 }
@@ -101,6 +107,7 @@ type session struct {
 }
 
 type Manager struct {
+	theme   string
 	profile string
 	mu      sync.Mutex
 	db      *sql.DB
@@ -124,7 +131,7 @@ func Open(root string, changed func()) (*Manager, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	m := &Manager{db: db, items: map[string]Item{}, builtin: map[string]Package{}, active: map[string]*session{}, changed: changed, launch: startProcess}
+	m := &Manager{theme: "system", db: db, items: map[string]Item{}, builtin: map[string]Package{}, active: map[string]*session{}, changed: changed, launch: startProcess}
 	m.profile = filepath.Join(root, "PluginWebView2")
 	for _, p := range catalog {
 		m.builtin[p.ID] = p
@@ -153,6 +160,11 @@ func (m *Manager) load() error {
 		}
 		if json.Unmarshal([]byte(meta), &it.Manifest) != nil || it.ID != id || !version.MatchString(it.Version) || !identifier.MatchString(id) || (it.Source == Builtin) != strings.HasPrefix(id, "hub.") {
 			return errors.New("已安装插件的清单损坏")
+		}
+		// Never resume a retired built-in from its old SQLite page. Leave
+		// its data untouched for people using the previous release.
+		if _, ok := m.builtin[id]; it.Source == Builtin && !ok {
+			continue
 		}
 		it.Installed = true
 		m.items[id] = it
@@ -194,6 +206,9 @@ func (m *Manager) check(p Package, source string) error {
 	if it, ok := m.items[p.ID]; ok {
 		if it.Source != source {
 			return errors.New("插件来源冲突")
+		}
+		if (it.Connection != nil) != (p.Connection != nil) {
+			return errors.New("插件的联网权限发生变化，请先卸载旧版本")
 		}
 		if it.Enabled || m.active[p.ID] != nil {
 			return errors.New("请先停用这个插件，等待窗口关闭后再更新")
@@ -240,6 +255,50 @@ func (m *Manager) install(p Package, source string) error {
 	}
 	m.items[p.ID] = Item{Manifest: p.Manifest, Source: source, Digest: p.Digest, Installed: true}
 	return nil
+}
+
+// Theme changes use the existing control pipe, without restarting a widget
+// or disturbing a login or unsent form.
+func (m *Manager) SetTheme(theme string) {
+	if theme != "system" && theme != "light" && theme != "dark" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.theme == theme {
+		return
+	}
+	m.theme = theme
+	for id, s := range m.active {
+		if s.stopping {
+			continue
+		}
+		select {
+		case s.commands <- "theme:" + theme:
+		default:
+			// A full pipe can hold a burst of resize/show commands.
+			// Retry only the latest theme while the same widget is active.
+			go m.deliverTheme(id, s, theme)
+		}
+	}
+}
+
+func (m *Manager) deliverTheme(id string, s *session, theme string) {
+	for i := 0; i < 10; i++ {
+		time.Sleep(40 * time.Millisecond)
+		m.mu.Lock()
+		if m.closed || m.active[id] != s || s.stopping || m.theme != theme {
+			m.mu.Unlock()
+			return
+		}
+		select {
+		case s.commands <- "theme:" + theme:
+			m.mu.Unlock()
+			return
+		default:
+			m.mu.Unlock()
+		}
+	}
 }
 
 func (m *Manager) notify() {
@@ -311,12 +370,62 @@ func (m *Manager) Action(action, id string) error {
 		if s != nil || it.Enabled {
 			return errors.New("请先停用插件再卸载")
 		}
+		if it.Connection != nil {
+			if err := m.removeConnection(id); err != nil {
+				return errors.New("插件连接数据仍在使用或无法删除，请稍候再试")
+			}
+		}
 		if _, err := m.db.Exec("DELETE FROM installed WHERE id=?", id); err != nil {
 			return err
 		}
 		delete(m.items, id)
 	default:
 		return errors.New("未知插件操作")
+	}
+	return nil
+}
+
+// Only remove our named files inside the private plugin directory.
+func (m *Manager) removeConnection(id string) error {
+	name := connection.Directory(id)
+	root, err := os.OpenRoot(filepath.Dir(m.profile))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return os.ErrInvalid
+	}
+	private, err := root.OpenRoot(name)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		private.Close()
+		// Keep any unrelated user files. Remove only an empty directory.
+		_ = root.Remove(name)
+	}()
+	// WebView2 can hold a cache handle briefly after the widget process
+	// exits. Keep settings until the profile can be removed.
+	for attempt := 0; ; attempt++ {
+		err = errors.Join(private.RemoveAll("UI"), private.RemoveAll("Sessions"))
+		if err == nil {
+			break
+		}
+		if attempt >= 13 {
+			return err
+		}
+		time.Sleep(time.Duration(min(8, attempt+1)) * 40 * time.Millisecond)
+	}
+	if err = private.Remove(connection.SnapshotFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }
@@ -350,9 +459,12 @@ func (m *Manager) occupied(id string) ([]Placement, error) {
 		if err := rows.Scan(&key, &raw); err != nil {
 			return nil, err
 		}
+		it, ok := m.items[key]
+		if !ok {
+			continue
+		}
 		var pos Placement
 		if json.Unmarshal([]byte(raw), &pos) == nil && (pos.Set || m.active[key] != nil) {
-			it := m.items[key]
 			pos.Width, pos.Height = pos.Size(it.Width, it.Height)
 			out = append(out, pos)
 		}
@@ -372,8 +484,15 @@ func (m *Manager) start(it Item, restore bool) error {
 	if err != nil || p.ID != it.ID || p.Digest != it.Digest {
 		return errors.New("插件校验失败，请卸载后重新安装")
 	}
-	boot := Boot{ID: it.ID, Name: it.Name, Width: it.Width, Height: it.Height, Restore: restore, Page: page, State: json.RawMessage(state)}
+	boot := Boot{Theme: m.theme, ID: it.ID, Name: it.Name, Width: it.Width, Height: it.Height, Restore: restore, Page: page, State: json.RawMessage(state)}
 	boot.Profile = m.profile
+	if p.Connection != nil {
+		if it.Source != Local || it.Connection == nil || p.API != 2 {
+			return errors.New("插件连接声明无效")
+		}
+		boot.Connection, boot.Digest, boot.State = p.Connection, p.Digest, json.RawMessage("{}")
+		boot.Profile = filepath.Join(filepath.Dir(m.profile), connection.Directory(p.ID))
+	}
 	if !json.Valid(boot.State) || len(state) > MaxState || json.Unmarshal([]byte(layout), &boot.Placement) != nil {
 		return errors.New("插件数据无效")
 	}
@@ -470,6 +589,9 @@ func (m *Manager) event(id string, s *session, e Event) {
 		s.ready = true
 		it.Running = true
 	case "state":
+		if it.Connection != nil {
+			return
+		}
 		if len(e.State) <= MaxState && json.Valid(e.State) {
 			var result sql.Result
 			result, err = m.db.Exec("UPDATE installed SET state=? WHERE id=?", string(e.State), id)

@@ -18,7 +18,7 @@
 脚本显式指定 Windows amd64 和 CGO_ENABLED=0。依次执行 npm ci、tsc、Vite、资源编译、Go 测试、生产链接、许可收集和白名单打包。开发时可执行 `.\build.ps1 -SkipInstall -NoPackage`。构建使用 `desktop,production,wv2runtime.error`，缺少 WebView2 时不触发安装。未包含代码签名。输出如下。
 
 - `out/DesktopHub.exe` 标准模式单文件。
-- `out/DesktopHub-1.2.2-windows-amd64-portable.zip` 便携包，含便携标记、文档、配置样本与插件示例。
+- `out/DesktopHub-1.3.1-windows-amd64-portable.zip` 便携包，含便携标记、文档、配置样本与插件示例。
 - `out/weekday.dhplugin` 本地导入示例，便携包的 `examples` 目录中包含同一份文件。
 - `out/THIRD_PARTY_NOTICES.txt` 与 `out/SHA256SUMS.txt`。
 
@@ -109,3 +109,7 @@ go test -race ./...
 ```
 
 不得用真实关机代替模拟测试。
+
+### 连接型插件宿主
+
+在 Windows 上运行 `go test ./internal/connection ./internal/plugins ./internal/platform/windows` 可验证路由、授权、配置沿用与插件管理。需要单独检查网页登录时，可在交互桌面运行 `go test -tags e2e -run "^TestServiceBrowser$" ./internal/platform/windows`。该测试使用临时浏览器目录和本机模拟服务。

@@ -6,6 +6,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
+	"desktophub/internal/connection"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -29,15 +30,16 @@ const (
 )
 
 type Manifest struct {
-	API         int    `json:"apiVersion"`
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Version     string `json:"version"`
-	Author      string `json:"author"`
-	Description string `json:"description"`
-	Category    string `json:"category"`
-	Width       int    `json:"width"`
-	Height      int    `json:"height"`
+	API         int                `json:"apiVersion"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Version     string             `json:"version"`
+	Author      string             `json:"author"`
+	Description string             `json:"description"`
+	Category    string             `json:"category"`
+	Width       int                `json:"width"`
+	Height      int                `json:"height"`
+	Connection  *connection.Policy `json:"connection,omitempty"`
 }
 
 type Package struct {
@@ -80,9 +82,10 @@ func parse(meta, page []byte) (Package, error) {
 	fields := map[string]any{
 		"apiVersion": &p.API, "id": &p.ID, "name": &p.Name, "version": &p.Version,
 		"author": &p.Author, "description": &p.Description, "category": &p.Category,
-		"width": &p.Width, "height": &p.Height,
+		"width": &p.Width, "height": &p.Height, "connection": &p.Connection,
 	}
 	dec := json.NewDecoder(bytes.NewReader(meta))
+	dec.DisallowUnknownFields()
 	if token, err := dec.Token(); err != nil || token != json.Delim('{') {
 		return p, errors.New("manifest.json 必须是对象")
 	}
@@ -94,12 +97,16 @@ func parse(meta, page []byte) (Package, error) {
 		}
 		delete(fields, name)
 	}
+	_, noConnection := fields["connection"]
+	delete(fields, "connection")
 	if len(fields) > 0 {
 		return p, errors.New("manifest.json 缺少必填字段")
 	}
 	switch {
-	case p.API != 1:
-		return p, errors.New("插件 API 版本不兼容，当前支持 apiVersion 1")
+	case p.API != 1 && p.API != 2:
+		return p, errors.New("插件 API 版本不兼容，当前支持 apiVersion 1 和 2")
+	case p.API == 1 && !noConnection || p.API == 2 && (p.Connection == nil || strings.HasPrefix(p.ID, "hub.")):
+		return p, errors.New("只有 API 2 的独立插件可声明站点连接")
 	case !identifier.MatchString(p.ID) || len(p.ID) > 64:
 		return p, errors.New("插件 ID 必须以小写字母开头，可含数字、点和短横线，最长 64 位")
 	case !version.MatchString(p.Version):
@@ -110,6 +117,11 @@ func parse(meta, page []byte) (Package, error) {
 		return p, errors.New("窗口宽度须在 240–1000 之间，高度须在 140–820 之间")
 	case len(page) > maxPage || len(bytes.TrimSpace(page)) == 0 || !utf8.Valid(page) || bytes.IndexByte(page, 0) >= 0:
 		return p, errors.New("index.html 必须是非空的 UTF-8 文本，最大 192 KiB")
+	}
+	if p.Connection != nil {
+		if err := p.Connection.Validate(); err != nil {
+			return p, err
+		}
 	}
 	p.Page = string(page)
 	canonical, _ := json.Marshal(p.Manifest)
