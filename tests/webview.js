@@ -367,6 +367,94 @@
       "compact capture overflow",
     );
     await snapshot("capture-dark");
+    const visit = (title) =>
+      document.querySelectorAll("aside button")[pages.indexOf(title)].click();
+    visit("会话保活");
+    const powerMode = () => document.querySelector(".power-settings select");
+    const seconds = () => document.querySelector("#pulse-interval");
+    const setMode = async (mode) => {
+      powerMode().value = mode;
+      powerMode().dispatchEvent(new Event("change", { bubbles: true }));
+      await delay(80);
+    };
+    await until(powerMode, "keepalive page");
+    await setMode("input");
+    check(seconds().value === "60", "mouse interval");
+    enter(seconds(), "73");
+    await setMode("scroll");
+    check(
+      seconds().value === "240" &&
+        !document.querySelector(".power-restore input").checked,
+      "Scroll Lock defaults",
+    );
+    enter(seconds(), "14");
+    await until(() => findButton("保存设置").disabled, "reject small interval");
+    enter(seconds(), "251");
+    await until(() => !findButton("保存设置").disabled, "allow valid interval");
+    findButton("恢复默认 4 分钟").click();
+    await until(() => seconds().value === "240", "restore interval");
+    enter(seconds(), "251");
+    document.querySelector(".power-restore input").click();
+    document.querySelector(".power-settings input[type=checkbox]").click();
+    await delay(100);
+    findButton("保存设置").click();
+    await until(async () => {
+      const p = (await api.State()).cfg.Power;
+      return (
+        p.Enabled &&
+        p.Mode === "scroll" &&
+        p.ScrollInterval === 251 &&
+        p.Interval === 73 &&
+        p.RestoreScrollLock
+      );
+    }, "save scroll in simulation");
+    document.querySelector(".toast")?.click();
+    await delay(250);
+    check(
+      document.querySelector("main").scrollWidth <=
+        document.querySelector("main").clientWidth + 1,
+      "power overflow",
+    );
+    await snapshot("power-scroll");
+    findButton("查看保活日志").click();
+    await until(
+      () =>
+        document.querySelector(".hub-logs .entry") &&
+        document.querySelector(".hub-logs").innerText.includes("251 秒"),
+      "power log",
+    );
+    check(
+      !!findButton("导出诊断") &&
+        !document.querySelector(".hub-logs").innerText.includes("应用扫描"),
+      "isolated diagnostics",
+    );
+    await snapshot("power-log");
+    findButton("关机来源").click();
+    await until(
+      () =>
+        document.querySelector(
+          ".hub-logs .entry, .hub-logs .warning, .hub-logs .log-empty",
+        ),
+      "read system event summary",
+    );
+    findButton("最近活动").click();
+    await until(
+      () =>
+        document.querySelector(".hub-logs .entry") && !findButton("导出诊断"),
+      "all logs",
+    );
+    visit("会话保活");
+    await until(
+      () => seconds()?.value === "251" && powerMode().value === "scroll",
+      "saved interval after navigation",
+    );
+    await setMode("input");
+    check(seconds().value === "73", "preserve legacy mouse interval");
+    await api.Power(s.cfg.Power);
+    await until(
+      async () => !(await api.State()).cfg.Power.Enabled,
+      "restore disabled default",
+    );
     openMarket();
     await until(() => clock(), "dark plugin market");
     await delay(300);

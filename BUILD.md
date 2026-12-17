@@ -18,7 +18,7 @@
 脚本显式指定 Windows amd64 和 CGO_ENABLED=0。依次执行 npm ci、tsc、Vite、资源编译、Go 测试、生产链接、许可收集和白名单打包。开发时可执行 `.\build.ps1 -SkipInstall -NoPackage`。构建使用 `desktop,production,wv2runtime.error`，缺少 WebView2 时不触发安装。未包含代码签名。输出如下。
 
 - `out/DesktopHub.exe` 标准模式单文件。
-- `out/DesktopHub-1.2.0-windows-amd64-portable.zip` 便携包，含便携标记、文档、配置样本与插件示例。
+- `out/DesktopHub-1.2.2-windows-amd64-portable.zip` 便携包，含便携标记、文档、配置样本与插件示例。
 - `out/weekday.dhplugin` 本地导入示例，便携包的 `examples` 目录中包含同一份文件。
 - `out/THIRD_PARTY_NOTICES.txt` 与 `out/SHA256SUMS.txt`。
 
@@ -89,11 +89,12 @@ Remove-Item Env:HUB_VIDEO_BENCH
 go test -run '^$' -bench BenchmarkNV12FullHD -benchtime=20x ./internal/capture
 ```
 
-原生交互测试需要显式选择。以下仅申请后立即释放电源请求，读取当前会话和应用清单，使用独立测试窗口与模拟命令。不会调用关机、登录启动写入或 SendInput。
+原生交互测试需要显式选择。`TestPowerTimer` 使用固定空闲样本和真实计时器，在约 17 秒内验证连续两条模拟记录。原生测试申请后立即释放电源请求，读取当前会话、模拟输入限制、应用清单和最近的 1074 事件摘要，使用独立测试窗口与模拟命令。不会调用关机、写入登录启动项或发送输入。
 
 ```powershell
 $env:HUB_GUI_TEST="$PWD\out"
 $env:HUB_CHECK_POWER="1"
+go test -count=1 -timeout 30s -v -run '^TestPowerTimer$' ./internal/app
 $env:HUB_CHECK_INVENTORY="1"
 go test -count=1 -timeout 25s -v ./internal/platform/windows
 Remove-Item Env:HUB_GUI_TEST,Env:HUB_CHECK_POWER,Env:HUB_CHECK_INVENTORY

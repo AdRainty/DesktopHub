@@ -209,12 +209,14 @@ func (h *Hub) importConfig(c config.Settings) error {
 func (a *API) Transfer(kind, path string) error {
 	h := a.h
 	var e error
-	if kind == "settings" || kind == "backup" {
+	if kind == "settings" || kind == "backup" || kind == "keepalive" {
 		if !platform.Local(path) || !strings.EqualFold(filepath.Ext(path), ".json") || strings.HasPrefix(strings.ToLower(filepath.Clean(path)), strings.ToLower(h.root)+"\\") {
 			return errors.New("请在数据目录外另存为本机 JSON 文件")
 		}
 		var data []byte
-		if kind == "settings" {
+		if kind == "keepalive" {
+			data, e = h.exportPower()
+		} else if kind == "settings" {
 			h.mu.Lock()
 			data, e = json.MarshalIndent(h.cfg, "", "  ")
 			h.mu.Unlock()

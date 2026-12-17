@@ -1,0 +1,152 @@
+.power-live h3,
+.power-settings h3 {
+  margin-bottom: 0;
+}
+.power-live .link {
+  padding: 4px 0;
+}
+.power-summary {
+  gap: 12px 24px;
+  margin-top: 14px;
+}
+.power-summary strong,
+.metrics strong {
+  overflow-wrap: anywhere;
+}
+.power-summary p {
+  margin: 1px 0 0;
+}
+.power-counts {
+  display: flex;
+  gap: 16px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.power-counts b {
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.power-last {
+  margin: 16px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--border);
+}
+.power-fields {
+  display: grid;
+  grid-template-columns: minmax(210px, 1.12fr) minmax(174px, 1fr);
+  gap: 16px;
+  margin: 18px 0 12px;
+}
+.power-fields > label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: stretch;
+}
+.power-fields > div > label {
+  margin-bottom: 6px;
+}
+.power-fields label {
+  font-size: 13px;
+  color: var(--sub);
+}
+.power-fields input,
+.power-fields select {
+  color: var(--ink);
+  font-size: 14px;
+  height: 40px;
+}
+.power-fields input {
+  width: 94px;
+  font-variant-numeric: tabular-nums;
+}
+.power-restore {
+  margin: 16px 0 8px;
+}
+.power-save {
+  margin-top: 18px;
+}
+.power-save .primary {
+  min-width: 96px;
+}
+.log-actions {
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.log-actions button {
+  padding: 7px 11px;
+}
+.log-views {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg);
+}
+.log-views button {
+  font-size: 13px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--sub);
+  padding: 5px 10px;
+}
+.log-views button:hover {
+  color: var(--ink);
+}
+.log-views button[aria-pressed="true"] {
+  background: var(--card);
+  color: var(--accent);
+  border-color: var(--border);
+  font-weight: 600;
+  box-shadow: 0 1px 3px #00000008;
+}
+.hub-logs > p {
+  margin: 0 0 16px;
+}
+.hub-logs > p svg {
+  display: inline-block;
+  margin-right: 6px;
+  width: 15px;
+  height: 15px;
+  vertical-align: -3px;
+}
+.hub-logs .entry {
+  grid-template-columns: 144px 106px minmax(0, 1fr);
+  gap: 12px;
+}
+.hub-logs .entry b {
+  font-weight: 550;
+}
+.hub-logs .entry small {
+  font-variant-numeric: tabular-nums;
+  padding-top: 1px;
+}
+.hub-logs .log-empty {
+  text-align: center;
+  padding: 40px 0;
+}
+@media (max-width: 920px) {
+  .hub-logs .entry {
+    grid-template-columns: 145px minmax(0, 1fr);
+    gap: 3px 12px;
+  }
+  .hub-logs .entry span {
+    grid-column: 1/-1;
+  }
+  .power-fields {
+    grid-template-columns: minmax(218px, 1.15fr) minmax(175px, 1fr);
+    gap: 12px;
+  }
+  .power-fields input {
+    width: 82px;
+  }
+  .log-actions button {
+    padding: 6px 8px;
+    font-size: 13px;
+  }
+  .log-actions .row {
+    gap: 5px;
+  }
+}

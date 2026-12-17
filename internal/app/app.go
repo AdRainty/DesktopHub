@@ -191,11 +191,16 @@ func (h *Hub) save(c config.Settings) error {
 	if err := config.Save(h.path, c); err != nil {
 		return err
 	}
+	prev := h.cfg
 	h.cfg = c
-	if w := h.quick.window; w != nil && w.Icons != nil {
-		w.Icons.SetOnline(c.WebsiteIcons)
+	if w := h.quick.window; w != nil {
+		if w.Icons != nil && prev.WebsiteIcons != c.WebsiteIcons {
+			w.Icons.SetOnline(c.WebsiteIcons)
+		}
+		if prev.Theme != c.Theme {
+			h.shell.Do(func() { w.Theme = c.Theme })
+		}
 	}
-	h.shell.Do(func() { h.quick.window.Theme = c.Theme })
 	h.bus.Publish("config", c)
 	return nil
 }
@@ -212,7 +217,7 @@ func (a *API) State() map[string]any {
 	h := a.h
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return map[string]any{"capture": h.screen.Status(), "autostart": h.autostart, "files": h.indexState(), "quick": h.quickState(), "cfg": h.cfg, "root": h.root, "dry": h.dry, "portable": h.portable, "warning": h.warning, "memory": platform.WorkingSet(), "plan": h.planner.State(time.Now()), "power": h.power.Status, "idle": idle()}
+	return map[string]any{"capture": h.screen.Status(), "autostart": h.autostart, "files": h.indexState(), "quick": h.quickState(), "cfg": h.cfg, "root": h.root, "dry": h.dry, "portable": h.portable, "warning": h.warning, "memory": platform.WorkingSet(), "plan": h.planner.State(time.Now()), "power": h.power.Status, "powerStats": h.power.Stats, "idle": idle()}
 }
 func idle() int {
 	d, e := (platform.Power{}).Idle()

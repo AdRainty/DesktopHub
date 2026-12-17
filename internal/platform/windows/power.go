@@ -2,9 +2,9 @@ package platform
 
 import (
 	"context"
+	"desktophub/internal/keepalive"
 	"errors"
 	"fmt"
-	"github.com/lxn/win"
 	"golang.org/x/sys/windows"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +15,6 @@ import (
 )
 
 var kernel = windows.NewLazySystemDLL("kernel32.dll")
-var wts = windows.NewLazySystemDLL("wtsapi32.dll")
 
 type Power struct{ Dry bool }
 
@@ -36,49 +35,18 @@ func (p Power) Shutdown() error {
 	}
 	return nil
 }
-func (p Power) Active() bool {
-	// WTSInfoEx Level 1 on amd64: Level, padding, SessionId, SessionState, SessionFlags.
-	var info *struct{ Level, Pad, ID, State, Flags uint32 }
-	var size uint32
-	ok, _, _ := wts.NewProc("WTSQuerySessionInformationW").Call(0, 0xffffffff, 25, uintptr(unsafe.Pointer(&info)), uintptr(unsafe.Pointer(&size)))
-	if ok == 0 || info == nil {
-		return false
-	}
-	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(info)))
-	return size >= 20 && info.Level == 1 && info.State == 0 && info.Flags == 1
-}
 func (p Power) Idle() (time.Duration, error) {
 	v := [2]uint32{8, 0}
 	r, _, e := user.NewProc("GetLastInputInfo").Call(uintptr(unsafe.Pointer(&v)))
 	if r == 0 {
-		return 0, e
+		return 0, powerError("GetLastInputInfo", e)
 	}
 	tick, _, _ := kernel.NewProc("GetTickCount64").Call()
 	return time.Duration(uint32(tick)-v[1]) * time.Millisecond, nil
 }
-func (p Power) Pulse() error {
+func (p Power) Request(auto bool) (keepalive.PowerRequest, error) {
 	if p.Dry {
-		return nil
-	}
-	if !p.Active() {
-		return errors.New("会话不可用")
-	}
-	idle, e := p.Idle()
-	if e != nil || idle < 15*time.Second {
-		return errors.New("用户操作中，已跳过")
-	}
-	in := struct {
-		Type  uint32
-		Input win.MOUSEINPUT
-	}{Input: win.MOUSEINPUT{DwFlags: 1}}
-	if win.SendInput(1, unsafe.Pointer(&in), int32(unsafe.Sizeof(in))) != 1 {
-		return errors.New("系统未接受输入")
-	}
-	return nil
-}
-func (p Power) Request(auto bool) (func(), string, error) {
-	if p.Dry {
-		return func() {}, "模拟电源请求", nil
+		return keepalive.PowerRequest{Label: "模拟电源请求", Release: func() error { return nil }}, nil
 	}
 	reason := struct {
 		Version, Flags uint32
@@ -90,15 +58,25 @@ func (p Power) Request(auto bool) (func(), string, error) {
 	if h != 0 && h != ^uintptr(0) {
 		ok, _, e := kernel.NewProc("PowerSetRequest").Call(h, 1)
 		if ok != 0 {
-			return func() { kernel.NewProc("PowerClearRequest").Call(h, 1); windows.CloseHandle(windows.Handle(h)) }, "系统电源请求生效", nil
+			release := func() error {
+				ok, _, err := kernel.NewProc("PowerClearRequest").Call(h, 1)
+				closeErr := windows.CloseHandle(windows.Handle(h))
+				if ok == 0 {
+					return powerError("PowerClearRequest", err)
+				}
+				return closeErr
+			}
+			return keepalive.PowerRequest{Label: "系统电源请求生效", Release: release}, nil
 		}
 		windows.CloseHandle(windows.Handle(h))
-		err = e
+		err = powerError("PowerSetRequest", e)
+	} else {
+		err = powerError("PowerCreateRequest", err)
 	}
 	if !auto {
-		return nil, "", err
+		return keepalive.PowerRequest{}, err
 	}
-	stop, done := make(chan struct{}), make(chan struct{})
+	stop, done := make(chan struct{}), make(chan error, 1)
 	ready := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
@@ -107,23 +85,20 @@ func (p Power) Request(auto bool) (func(), string, error) {
 		fn := kernel.NewProc("SetThreadExecutionState")
 		ok, _, e := fn.Call(0x80000001)
 		if ok == 0 {
-			ready <- e
+			ready <- powerError("SetThreadExecutionState", e)
 			return
 		}
 		ready <- nil
 		<-stop
-		fn.Call(0x80000000)
+		if ok, _, e := fn.Call(0x80000000); ok == 0 {
+			done <- powerError("SetThreadExecutionState", e)
+		}
 	}()
 	if e := <-ready; e != nil {
-		return nil, "", e
+		return keepalive.PowerRequest{}, errors.Join(err, e)
 	}
-	return func() { close(stop); <-done }, "线程电源请求生效", nil
-}
-func SessionEvents(h win.HWND, on bool) bool {
-	if on {
-		v, _, _ := wts.NewProc("WTSRegisterSessionNotification").Call(uintptr(h), 0)
-		return v != 0
-	}
-	wts.NewProc("WTSUnRegisterSessionNotification").Call(uintptr(h))
-	return true
+	return keepalive.PowerRequest{
+		Label: "线程电源请求生效", Detail: "回退原因 · " + err.Error(),
+		Release: func() error { close(stop); return <-done },
+	}, nil
 }

@@ -18,10 +18,35 @@ type Schedule struct {
 	Reminders        []int
 }
 type Power struct {
-	Enabled  bool
-	Mode     string
-	Interval int
+	Enabled           bool
+	Mode              string
+	Interval          int // zero-motion mouse, seconds
+	ScrollInterval    int // independent of legacy mouse settings, seconds
+	RestoreScrollLock bool
 }
+
+const DefaultScrollInterval = 240
+
+func (p Power) Input() bool { return p.Mode == "input" || p.Mode == "scroll" }
+
+func (p Power) Delay() time.Duration {
+	seconds := p.Interval
+	if p.Mode == "scroll" {
+		seconds = p.ScrollInterval
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+func (p Power) Validate() error {
+	if !slices.Contains([]string{"auto", "system", "input", "scroll"}, p.Mode) {
+		return errors.New("保活模式无效")
+	}
+	if p.Interval < 15 || p.Interval > 3600 || p.ScrollInterval < 15 || p.ScrollInterval > 3600 {
+		return errors.New("保活间隔应为 15 到 3600 秒")
+	}
+	return nil
+}
+
 type Index struct {
 	Backend                    string
 	Roots, Exclude, Extensions []string
@@ -48,12 +73,12 @@ type Settings struct {
 }
 
 func Default() Settings {
-	return Settings{Theme: "system", Hotkey: "Alt+Space", WebsiteIcons: true, Capture: DefaultCapture(), Schedule: Schedule{Enabled: true, Daily: "20:00", Reminders: []int{10, 5, 1}}, Power: Power{Mode: "auto", Interval: 60}, Index: Index{Backend: "auto", Roots: []string{}, Extensions: []string{}, Exclude: []string{"node_modules", ".git", "AppData", "$RECYCLE.BIN"}, Rate: 1200}}
+	return Settings{Theme: "system", Hotkey: "Alt+Space", WebsiteIcons: true, Capture: DefaultCapture(), Schedule: Schedule{Enabled: true, Daily: "20:00", Reminders: []int{10, 5, 1}}, Power: Power{Mode: "auto", Interval: 60, ScrollInterval: DefaultScrollInterval}, Index: Index{Backend: "auto", Roots: []string{}, Extensions: []string{}, Exclude: []string{"node_modules", ".git", "AppData", "$RECYCLE.BIN"}, Rate: 1200}}
 }
 
 // Decode preserves pre-capture settings, including an explicitly disabled schedule.
 func Decode(b []byte) (Settings, error) {
-	s := Settings{Capture: DefaultCapture(), WebsiteIcons: true}
+	s := Settings{Capture: DefaultCapture(), WebsiteIcons: true, Power: Power{ScrollInterval: DefaultScrollInterval}}
 	if err := json.Unmarshal(b, &s); err != nil {
 		return s, err
 	}
@@ -80,8 +105,8 @@ func (s Settings) Validate() error {
 			return errors.New("提醒应在 1 到 1440 分钟之间")
 		}
 	}
-	if !slices.Contains([]string{"auto", "system", "input"}, s.Power.Mode) || s.Power.Interval < 15 || s.Power.Interval > 3600 {
-		return errors.New("保活模式无效或间隔超出 15 到 3600 秒")
+	if err := s.Power.Validate(); err != nil {
+		return err
 	}
 	if len(s.Index.Roots) > 64 || len(s.Index.Exclude) > 1024 || len(s.Index.Extensions) > 1024 {
 		return errors.New("索引范围过大")

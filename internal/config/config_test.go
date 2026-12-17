@@ -61,6 +61,43 @@ func TestDistributionDefaults(t *testing.T) {
 		t.Fatal(e, s)
 	}
 }
+
+func TestScrollLockMigration(t *testing.T) {
+	old := Default()
+	old.Power = Power{Mode: "input", Enabled: true, Interval: 75}
+	raw, _ := json.Marshal(old)
+	var legacy map[string]any
+	json.Unmarshal(raw, &legacy)
+	delete(legacy["Power"].(map[string]any), "ScrollInterval")
+	delete(legacy["Power"].(map[string]any), "RestoreScrollLock")
+	raw, _ = json.Marshal(legacy)
+	got, err := Decode(raw)
+	old.Power.ScrollInterval = 240
+	if err != nil || !reflect.DeepEqual(got, old) {
+		t.Fatalf("legacy settings: %+v %v", got.Power, err)
+	}
+	got.Power.Mode = "scroll"
+	got.Power.RestoreScrollLock = true
+	for _, seconds := range []int{15, 240, 251, 3600} {
+		got.Power.ScrollInterval = seconds
+		raw, _ = json.Marshal(got)
+		round, err := Decode(raw)
+		if err != nil || round.Power != got.Power || int(round.Power.Delay().Seconds()) != seconds {
+			t.Fatalf("round trip %d: %#v %v", seconds, round.Power, err)
+		}
+	}
+	for _, bad := range []int{-1, 0, 14, 3601} {
+		got.Power.ScrollInterval = bad
+		if got.Validate() == nil {
+			t.Errorf("invalid interval accepted: %d", bad)
+		}
+	}
+	got.Power.ScrollInterval = 240
+	got.Power.Mode = "keyboard"
+	if got.Validate() == nil {
+		t.Error("unexpected input mode accepted")
+	}
+}
 func TestInvalidDoesNotReplace(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "test.json")
 	c := Default()

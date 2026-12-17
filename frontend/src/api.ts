@@ -11,7 +11,13 @@ export type Schedule = {
   Weekly: string[];
   Reminders: number[];
 };
-export type Power = { Enabled: boolean; Mode: string; Interval: number };
+export type Power = {
+  Enabled: boolean;
+  Mode: string;
+  Interval: number;
+  ScrollInterval: number;
+  RestoreScrollLock: boolean;
+};
 export type CaptureOptions = {
   SnipKey: string;
   RecordKey: string;
@@ -91,6 +97,15 @@ export type State = {
   };
   idle: number;
   power: string;
+  powerStats: {
+    Sent: number;
+    Failed: number;
+    Skipped: number;
+    Simulated: number;
+    LastAt: string;
+    Last: string;
+    LogCount: number;
+  };
   root: string;
   dry: boolean;
   portable: boolean;
@@ -99,7 +114,8 @@ export type State = {
 };
 export type Props = {
   s: State;
-  go: (page: string) => void;
+  go: (page: string, view?: "keepalive") => void;
+  startInPowerLog?: boolean;
   run: (p: Promise<unknown>, message?: string) => void;
 };
 export function useTimeString(d: Date) {

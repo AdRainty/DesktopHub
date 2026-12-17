@@ -16,7 +16,13 @@
     "Weekly": ["", "", "", "", "", "", ""],
     "Reminders": [10, 5, 1]
   },
-  "Power": {"Enabled": false, "Mode": "auto", "Interval": 60},
+  "Power": {
+    "Enabled": false,
+    "Mode": "auto",
+    "Interval": 60,
+    "ScrollInterval": 240,
+    "RestoreScrollLock": false
+  },
   "Index": {
     "Backend": "auto",
     "Roots": [],

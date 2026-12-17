@@ -135,7 +135,7 @@ func (c *Client) Transfer(kind string) error {
 	var p string
 	var e error
 	switch kind {
-	case "settings", "backup":
+	case "settings", "backup", "keepalive":
 		name := "DesktopHub-" + kind + "-" + time.Now().Format("20060102-150405") + ".json"
 		p, e = runtime.SaveFileDialog(c.ctx, runtime.SaveDialogOptions{Title: "保存到本机", DefaultFilename: name, Filters: filters, CanCreateDirectories: true})
 	case "load", "restore":

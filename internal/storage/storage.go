@@ -9,12 +9,16 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 )
 
 //go:embed *.sql
 var migrations embed.FS
 
-type DB struct{ *sql.DB }
+type DB struct {
+	*sql.DB
+	pulses atomic.Uint32
+}
 
 func Open(root string) (*DB, error) {
 	db, e := sql.Open("sqlite", filepath.Join(root, "hub.db"))
@@ -26,7 +30,7 @@ func Open(root string) (*DB, error) {
 		db.Close()
 		return nil, e
 	}
-	return &DB{db}, nil
+	return &DB{DB: db}, nil
 }
 func migrate(db *sql.DB) error {
 	if _, e := db.Exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;"); e != nil {
@@ -66,25 +70,43 @@ func (d *DB) Record(event, detail string) {
 	slog.Info(event, "detail", detail)
 	if _, e := d.Exec("INSERT INTO activity(event,detail) VALUES(?,?)", event, detail); e != nil {
 		slog.Error("记录失败", "err", e)
+		return
+	}
+	// High-frequency pulse samples have a separate retention window. Keep
+	// old settings, session changes, and unrelated activity untouched.
+	if event == "保活输入" && d.pulses.Add(1)%128 == 1 {
+		if _, err := d.Exec("DELETE FROM activity WHERE event='保活输入' AND id <= (SELECT id FROM activity WHERE event='保活输入' ORDER BY id DESC LIMIT 1 OFFSET 4096)"); err != nil {
+			slog.Warn("清理过期保活输入记录失败", "err", err)
+		}
 	}
 }
 
 type Entry struct{ Stamp, Event, Detail string }
 
 func (d *DB) History() []Entry {
+	entries, _ := d.history("SELECT stamp,event,detail FROM activity ORDER BY id DESC LIMIT 100")
+	return entries
+}
+
+func (d *DB) PowerHistory() ([]Entry, error) {
+	return d.history("SELECT stamp,event,detail FROM activity WHERE event IN ('保活','保活输入','保活会话','保活配置','会话通知不可用','程序启动') ORDER BY id DESC LIMIT 100")
+}
+
+func (d *DB) history(query string) ([]Entry, error) {
 	list := []Entry{}
-	rows, e := d.Query("SELECT stamp,event,detail FROM activity ORDER BY id DESC LIMIT 100")
+	rows, e := d.Query(query)
 	if e != nil {
-		return list
+		return list, e
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var a Entry
-		if rows.Scan(&a.Stamp, &a.Event, &a.Detail) == nil {
-			list = append(list, a)
+		if err := rows.Scan(&a.Stamp, &a.Event, &a.Detail); err != nil {
+			return list, err
 		}
+		list = append(list, a)
 	}
-	return list
+	return list, rows.Err()
 }
 
 type Log struct {

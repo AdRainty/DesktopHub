@@ -42,15 +42,22 @@ func (h *Hub) message(_ win.HWND, m uint32, w, l uintptr) bool {
 		}
 		return true
 	case 0x02B1: // WM_WTSSESSION_CHANGE
-		if w == 2 || w == 4 || w == 6 || w == 7 {
+		change := platform.SessionChange(w, l)
+		if change.Pause != "" {
 			h.screen.Interrupt()
 		}
 		h.mu.Lock()
-		h.bus.Publish("session", w == 1 || w == 3 || w == 5 || w == 8)
+		h.bus.Publish("session", change)
 		h.mu.Unlock()
+		h.wake()
 	case 0x0218, 0x001e: // WM_POWERBROADCAST / WM_TIMECHANGE
-		if m == 0x0218 && w == 4 { // PBT_APMSUSPEND
-			h.screen.Interrupt()
+		if m == 0x0218 && (w == 4 || w == 6 || w == 7 || w == 18) {
+			if w == 4 {
+				h.screen.Interrupt()
+			}
+			h.mu.Lock()
+			h.power.Sleep(w == 4)
+			h.mu.Unlock()
 		}
 		h.wake()
 	case win.WM_DISPLAYCHANGE:
@@ -60,10 +67,9 @@ func (h *Hub) message(_ win.HWND, m uint32, w, l uintptr) bool {
 			h.screen.Interrupt()
 		}
 		h.mu.Lock()
+		h.power.EndSession(w != 0, platform.EndSessionReason(w != 0, l))
 		if w == 0 {
 			h.planner.Cancel("Windows 取消关机")
-		} else {
-			h.power.Stop("会话结束")
 		}
 		h.mu.Unlock()
 	}
@@ -76,42 +82,54 @@ func (h *Hub) wake() {
 	}
 }
 func (h *Hub) startPower() {
-	if !platform.SessionEvents(h.shell.Handle, true) {
-		h.db.Record("会话通知不可用", "将定期复核")
+	if err := platform.SessionEvents(h.shell.Handle, true); err != nil {
+		h.db.Record("会话通知不可用", err.Error()+" · 将定期复核")
 	}
 	h.bus.On("plan", func(any) { h.wake(); h.panel.Refresh() })
 	h.bus.On("reminder", func(any) { h.panel.Refresh(); go h.action("schedule") })
 	h.bus.On("failed", func(v any) { go platform.Alert(v.(string)); h.panel.Refresh() })
-	h.bus.On("keepalive", func(v any) { h.db.Record("保活", v.(string)); h.panel.Refresh() })
+	h.bus.On("keepalive", func(v any) {
+		entry := v.(keepalive.Entry)
+		h.db.Record(entry.Event, entry.Detail)
+		h.panel.Refresh()
+	})
 	h.mu.Lock()
 	h.power.Configure(h.cfg.Power)
 	h.mu.Unlock()
 	h.wg.Add(1)
-	go func(ctx context.Context) {
+	go func() {
 		defer h.wg.Done()
-		for ctx.Err() == nil {
-			h.mu.Lock()
-			now := time.Now()
-			if err := h.planner.Tick(now); err != nil {
-				h.db.Record("调度失败", err.Error())
-			}
-			h.power.Sync(now)
-			wait := 15 * time.Second
-			if p := h.planner.Next(now); !p.Time.IsZero() {
-				d := time.Until(p.Time)
-				if d > 0 && d < wait {
-					wait = d
-				}
-			}
+		h.powerLoop(h.ctx)
+	}()
+}
+
+func (h *Hub) powerLoop(ctx context.Context) {
+	for ctx.Err() == nil {
+		h.mu.Lock()
+		if ctx.Err() != nil {
 			h.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return
-			case <-h.changed:
-			case <-time.After(wait):
+			return
+		}
+		now := time.Now()
+		if err := h.planner.Tick(now); err != nil {
+			h.db.Record("调度失败", err.Error())
+		}
+		h.power.Sync(now)
+		wait := h.power.NextCheck(time.Now())
+		if p := h.planner.Next(now); !p.Time.IsZero() {
+			d := time.Until(p.Time)
+			if d > 0 && d < wait {
+				wait = d
 			}
 		}
-	}(h.ctx)
+		h.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-h.changed:
+		case <-time.After(wait):
+		}
+	}
 }
 func (a *API) Schedule(c config.Schedule) error {
 	h := a.h
@@ -132,8 +150,20 @@ func (a *API) Schedule(c config.Schedule) error {
 }
 func (a *API) Power(c config.Power) error {
 	h := a.h
-	if c.Mode == "input" && c.Enabled && !h.dry && !platform.Confirm("只可在管理员允许的会话中使用。确认已获授权使用零位移模拟输入？") {
-		return errors.New("已取消")
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if c.Input() && c.Enabled && !h.dry {
+		input := "发送零位移鼠标事件"
+		if c.Mode == "scroll" {
+			input = "按下并释放一次 Scroll Lock，会切换滚动锁定，可能影响 Excel 方向键"
+			if c.RestoreScrollLock {
+				input = "连按两次 Scroll Lock 以恢复原状态，应用仍可能收到按键"
+			}
+		}
+		if !platform.Confirm(fmt.Sprintf("仅限管理员允许的会话。空闲满 %d 秒后%s。锁屏或断开后暂停。\n\n确认已获授权并启用？", int(c.Delay()/time.Second), input)) {
+			return errors.New("已取消")
+		}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()

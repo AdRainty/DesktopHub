@@ -18,13 +18,22 @@ func TestNativePower(t *testing.T) {
 	if _, e := p.Idle(); e != nil {
 		t.Fatal(e)
 	}
-	t.Log("active unlocked session", p.Active())
-	release, mode, e := p.Request(false)
+	session, err := p.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log(session.Detail)
+	if _, err := inputBlocked(); err != nil {
+		t.Fatal(err)
+	}
+	req, e := p.Request(false)
 	if e != nil {
 		t.Fatal(e)
 	}
-	release()
-	t.Log("acquired then released", mode)
+	if err := req.Release(); err != nil {
+		t.Fatal(err)
+	}
+	t.Log("acquired then released", req.Label)
 }
 func TestIPCWindow(t *testing.T) {
 	if os.Getenv("HUB_GUI_TEST") == "" {

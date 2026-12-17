@@ -29,6 +29,16 @@ func (h *Hub) dispatch(method string, args []json.RawMessage) (any, error) {
 		return api.State(), nil
 	case "History":
 		return api.History(), nil
+	case "PowerHistory":
+		if len(args) != 0 {
+			return nil, invalid
+		}
+		return h.db.PowerHistory()
+	case "ShutdownHistory":
+		if len(args) != 0 {
+			return nil, invalid
+		}
+		return api.ShutdownHistory()
 	case "Plugins", "InspectPlugin", "PluginAction":
 		return h.pluginRequest(method, args)
 	case "Shortcuts":
@@ -83,7 +93,7 @@ func (h *Hub) dispatch(method string, args []json.RawMessage) (any, error) {
 		}
 		return nil, api.Startup(v)
 	case "Power":
-		var v config.Power
+		v := config.Power{ScrollInterval: config.DefaultScrollInterval}
 		if !decode(&v) {
 			return nil, invalid
 		}

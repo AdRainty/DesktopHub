@@ -107,13 +107,18 @@ type driver struct {
 	idle         time.Duration
 }
 
-func (d *driver) Active() bool { return d.active }
-func (d *driver) Request(bool) (func(), string, error) {
+func (d *driver) Session() (keepalive.Session, error) {
+	return keepalive.Session{Active: d.active}, nil
+}
+func (d *driver) Request(bool) (keepalive.PowerRequest, error) {
 	d.held = true
-	return func() { d.held = false }, "ok", nil
+	return keepalive.PowerRequest{Label: "ok", Release: func() error { d.held = false; return nil }}, nil
 }
 func (d *driver) Idle() (time.Duration, error) { return d.idle, nil }
-func (d *driver) Pulse() error                 { d.pulses++; return nil }
+func (d *driver) Pulse(config.Power) (keepalive.PulseResult, error) {
+	d.pulses++
+	return keepalive.PulseResult{}, nil
+}
 func TestPowerSequence(t *testing.T) {
 	e := engine(t)
 	d := &driver{active: true}
@@ -133,11 +138,12 @@ func TestPowerSequence(t *testing.T) {
 		t.Fatal("not restored")
 	}
 	d.active = false
-	e.Bus.Publish("session", false)
+	e.Bus.Publish("session", keepalive.SessionEvent{Pause: "会话已锁定"})
 	if d.held {
 		t.Fatal("locked")
 	}
 	d.active = true
+	e.Bus.Publish("session", keepalive.SessionEvent{Refresh: true})
 	c.Configure(config.Power{Enabled: true, Mode: "input", Interval: 60})
 	if d.pulses != 0 {
 		t.Fatal("user active")

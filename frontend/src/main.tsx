@@ -14,7 +14,8 @@ import {
 } from "lucide-react";
 import { api, host, type State, type Props, useTimeString } from "./api";
 import "./style.css";
-import { SchedulePage, PowerPage, Next } from "./Power";
+import { SchedulePage, Next } from "./Power";
+import { PowerPage, Logs } from "./Keepalive";
 import { Index } from "./Index";
 import { Capture } from "./Capture";
 import { Plugins } from "./Plugins";
@@ -189,38 +190,15 @@ function Settings({ s, run }: Props) {
     </>
   );
 }
-function Logs({ s, run }: Props) {
-  const [data, set] = useState<
-    { Stamp: string; Event: string; Detail: string }[]
-  >([]);
-  function refresh() {
-    run(api.History().then(set));
-  }
-  useEffect(refresh, []);
-  return (
-    <section>
-      <div className="row between">
-        <h3>最近 100 条活动</h3>
-        <button onClick={refresh}>刷新</button>
-      </div>
-      <p>{s.root}\\hub.log</p>
-      {data.map((a, i) => (
-        <div className="entry" key={i}>
-          <small>{a.Stamp}</small>
-          <b>{a.Event}</b>
-          <span>{a.Detail}</span>
-        </div>
-      ))}
-    </section>
-  );
-}
 function App() {
   const [s, set] = useState<State>(),
     [page, nav] = useState<keyof typeof pages>("home"),
     [toast, tell] = useState("");
-  const go = (id: string) => {
+  const [startInPowerLog, setPowerLog] = useState(false);
+  const go = (id: string, view?: "keepalive") => {
     if (Object.hasOwn(pages, id)) {
       tell("");
+      setPowerLog(view === "keepalive");
       nav(id as keyof typeof pages);
     }
   };
@@ -297,7 +275,7 @@ function App() {
           </div>
         )}
         {s.warning && <div className="warning">{s.warning}</div>}
-        <View {...{ s, go, run }} />
+        <View {...{ s, go, run, startInPowerLog }} />
       </main>
       {toast && (
         <button className="toast" onClick={() => tell("")}>
