@@ -61,7 +61,8 @@ export function Index({ s, run }: Props) {
           </div>
         </div>
         <p>
-          {t.State} · 已扫描 {t.Scanned} · 跳过 {t.Skipped}
+          {t.State} · {t.Reused ? "已复用索引 · 已更新" : "已扫描"}{" "}
+          {t.Scanned.toLocaleString()} · 跳过 {t.Skipped.toLocaleString()}
         </p>
         {t.Issue && <p className="warning">{t.Issue}</p>}
         <p>{t.Roots?.join("  ·  ")}</p>

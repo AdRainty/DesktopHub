@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,7 @@ type Status struct {
 	State, Issue            string
 	Count, Scanned, Skipped int
 	Roots                   []string
+	Reused                  bool
 }
 type Index struct {
 	DB     *sql.DB
@@ -61,7 +63,7 @@ func (i *Index) Start(ctx context.Context, c config.Index, clear bool) error {
 		return ctx.Err()
 	}
 	if clear {
-		if _, e := i.DB.Exec("DELETE FROM files"); e != nil {
+		if _, e := i.DB.Exec("DELETE FROM state WHERE name='fileIndex'; DELETE FROM files"); e != nil {
 			return e
 		}
 	}
@@ -74,7 +76,7 @@ func (i *Index) Start(ctx context.Context, c config.Index, clear bool) error {
 		return e
 	}
 	i.mu.Lock()
-	i.state = Status{State: "准备扫描", Count: n, Roots: roots}
+	i.state = Status{State: "准备索引", Count: n, Roots: roots}
 	if c.Paused {
 		i.state.State = "已暂停"
 	}
@@ -102,7 +104,8 @@ type scan struct {
 	roots          []string
 	self           string
 	buffer         []row
-	full           bool
+	scanConn       *sql.Conn // owns temp.seen for the duration of one full scan
+	lastScanIssue  string
 	count, skipped int
 }
 
@@ -150,8 +153,8 @@ func (i *Index) loop(ctx context.Context, c config.Index, roots []string) {
 		}()
 	}
 	defer workers.Wait()
-	s.reconcile()
-	period := time.NewTicker(6 * time.Hour)
+	// Start watching before checking changes made while the app was closed.
+	period := time.NewTimer(s.resume())
 	defer period.Stop()
 	for ctx.Err() == nil {
 		select {
@@ -159,12 +162,14 @@ func (i *Index) loop(ctx context.Context, c config.Index, roots []string) {
 			return
 		case <-period.C:
 			s.reconcile()
+			period.Reset(checkInterval)
 		case <-overflow:
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(2 * time.Second):
 				s.reconcile()
+				period.Reset(checkInterval)
 			}
 		case p := <-events:
 			batch := map[string]string{fold(p): p}
@@ -222,11 +227,8 @@ func (s *scan) allowed(p string) bool {
 	return false
 }
 func (s *scan) refresh(p string) error {
-	key := fold(p)
 	if !s.allowed(p) {
-		prefix := key + "\\"
-		_, err := s.DB.ExecContext(s.ctx, "DELETE FROM files WHERE key=? OR (key>=? AND key<?)", key, prefix, key+"]")
-		return err
+		return s.remove(fold(p))
 	}
 	f, e := os.Stat(p)
 	if e != nil {
@@ -237,33 +239,71 @@ func (s *scan) refresh(p string) error {
 	}
 	return s.add(p, f)
 }
+func (s *scan) remove(key string) error {
+	_, err := s.DB.ExecContext(s.ctx, "DELETE FROM files WHERE key=? OR (key>=? AND key<?)", key, key+"\\", key+"]")
+	return err
+}
+
 func (s *scan) reconcile() {
 	s.mu.Lock()
+	if s.state.Issue == s.lastScanIssue {
+		s.state.Issue = ""
+	}
 	s.state.State = "扫描中"
+	s.state.Reused = false
 	s.state.Scanned = 0
 	s.state.Skipped = 0
 	s.mu.Unlock()
 	s.publish()
-	s.full = true
 	s.count = 0
 	s.skipped = 0
-	defer func() { s.full = false; s.buffer = nil; s.finish() }()
-	if _, e := s.DB.ExecContext(s.ctx, "CREATE TEMP TABLE IF NOT EXISTS seen(key TEXT PRIMARY KEY) WITHOUT ROWID; DELETE FROM seen"); e != nil {
-		s.issue(e)
-		return
+	started := time.Now()
+	// A partial scan must not become the basis for the next startup.
+	_, err := s.DB.ExecContext(s.ctx, "DELETE FROM state WHERE name='fileIndex'")
+	if err == nil {
+		err = s.scanFiles()
+	}
+	if err == nil {
+		err = s.checkpoint(started, time.Now())
+	}
+	s.buffer = nil
+	if err != nil && s.ctx.Err() == nil {
+		issue := fmt.Errorf("文件索引扫描失败：%w", err)
+		s.lastScanIssue = issue.Error()
+		s.issue(issue)
+		slog.Warn("文件索引扫描失败", "scanned", s.count, "err", err)
+	}
+	s.finish()
+}
+
+func (s *scan) scanFiles() error {
+	// TEMP tables belong to a physical SQLite connection. Keep it across
+	// batches, but never hold a write transaction while walking or sleeping.
+	conn, err := s.DB.Conn(s.ctx)
+	if err != nil {
+		return err
+	}
+	s.scanConn = conn
+	defer func() {
+		s.scanConn = nil
+		// A pause cancels s.ctx. Release any temporary data before returning
+		// this connection to the pool, even if a batch was interrupted.
+		_, _ = conn.ExecContext(context.Background(), "DROP TABLE IF EXISTS temp.seen")
+		conn.Close()
+	}()
+	if _, err := conn.ExecContext(s.ctx, "DROP TABLE IF EXISTS temp.seen; CREATE TEMP TABLE seen(key TEXT PRIMARY KEY) WITHOUT ROWID"); err != nil {
+		return err
 	}
 	for _, root := range s.roots {
 		if err := s.walk(root, true); err != nil {
-			s.issue(err)
-			return
+			return err
 		}
 	}
 	if e := s.flush(); e != nil {
-		s.issue(e)
-		return
+		return e
 	}
-	_, e := s.DB.ExecContext(s.ctx, "DELETE FROM files WHERE key NOT IN (SELECT key FROM seen); DROP TABLE seen")
-	s.issue(e)
+	_, err = conn.ExecContext(s.ctx, "DELETE FROM files WHERE key NOT IN (SELECT key FROM temp.seen)")
+	return err
 }
 func (s *scan) finish() {
 	if s.ctx.Err() != nil {
@@ -324,7 +364,7 @@ func (s *scan) add(p string, f fs.FileInfo) error {
 	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(p)), ".")
 	if !f.IsDir() && s.ext[ext] {
 		s.skipped++
-		if !s.full {
+		if s.scanConn == nil {
 			_, e := s.DB.ExecContext(s.ctx, "DELETE FROM files WHERE key=?", fold(p))
 			return e
 		}
@@ -345,7 +385,11 @@ func (s *scan) flush() error {
 	if len(batch) == 0 {
 		return nil
 	}
-	tx, e := s.DB.BeginTx(s.ctx, nil)
+	begin := s.DB.BeginTx
+	if s.scanConn != nil {
+		begin = s.scanConn.BeginTx
+	}
+	tx, e := begin(s.ctx, nil)
 	if e != nil {
 		return e
 	}
@@ -359,8 +403,8 @@ func (s *scan) flush() error {
 		if _, e = stmt.ExecContext(s.ctx, v.key, v.path, v.name, v.ext, v.folder, v.size, v.modified, v.phonetic); e != nil {
 			return e
 		}
-		if s.full {
-			if _, e = tx.ExecContext(s.ctx, "INSERT OR IGNORE INTO seen VALUES(?)", v.key); e != nil {
+		if s.scanConn != nil {
+			if _, e = tx.ExecContext(s.ctx, "INSERT OR IGNORE INTO temp.seen VALUES(?)", v.key); e != nil {
 				return e
 			}
 		}
@@ -374,7 +418,7 @@ func (s *scan) flush() error {
 	s.state.Scanned = s.count
 	s.state.Skipped = s.skipped
 	s.mu.Unlock()
-	if s.full && prev/s.cfg.Rate != s.count/s.cfg.Rate {
+	if s.scanConn != nil && prev/s.cfg.Rate != s.count/s.cfg.Rate {
 		s.publish()
 	}
 	if len(batch) >= 10 {

@@ -79,6 +79,111 @@ func TestLive(t *testing.T) {
 	}
 	wait(2, "")
 }
+func TestReconcileAcrossConnectionChanges(t *testing.T) {
+	data, root := t.TempDir(), t.TempDir()
+	db, err := storage.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	// Force the shared pool to replace every returned connection, as can
+	// happen after an interrupted search. A full scan spans many batches.
+	db.SetMaxIdleConns(0)
+	if _, err := db.Exec("INSERT INTO files VALUES('old','old','old','',0,0,0,'')"); err != nil {
+		t.Fatal(err)
+	}
+	for n := 0; n < 51; n++ {
+		name := filepath.Join(root, fmt.Sprintf("file-%02d.txt", n))
+		if err := os.WriteFile(name, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	i := &Index{DB: db.DB, Data: data}
+	s := scan{Index: i, ctx: t.Context(), cfg: config.Index{Rate: 50}, roots: []string{root}, self: fold(data)}
+	searched := false
+	i.Notify = func() {
+		if i.Status().Scanned != 50 {
+			return
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		if len(i.Search(ctx, "file-00", 1)) != 1 {
+			t.Error("search unavailable between scan batches")
+		}
+		searched = true
+	}
+	s.reconcile()
+	if st := i.Status(); !searched || st.Issue != "" || st.Count != 51 || st.Scanned != 51 {
+		t.Fatalf("full scan: %+v", st)
+	}
+	if len(i.Search(t.Context(), "file-00", 1)) != 1 || len(i.Search(t.Context(), "old", 1)) != 0 {
+		t.Fatal("full scan must keep the first batch and remove the stale entry")
+	}
+	if db.Stats().InUse != 0 {
+		t.Fatal("scan kept a connection")
+	}
+}
+
+func TestRestartReusesIndexAndCatchesUp(t *testing.T) {
+	data, root := t.TempDir(), t.TempDir()
+	db, err := storage.Open(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	sub := filepath.Join(root, "文档")
+	if err := os.Mkdir(sub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	before := filepath.Join(sub, "before.txt")
+	if err := os.WriteFile(before, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default().Index
+	cfg.Roots = []string{root}
+	restart := func() Status {
+		t.Helper()
+		i := &Index{DB: db.DB, Data: data}
+		defer i.Close()
+		if err := i.Start(t.Context(), cfg, false); err != nil {
+			t.Fatal(err)
+		}
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			if st := i.Status(); st.State == "监听中" && st.Issue == "" {
+				return st
+			}
+		}
+		t.Fatal(i.Status())
+		return Status{}
+	}
+	if st := restart(); st.Reused || st.Count != 2 {
+		t.Fatal("initial scan", st)
+	}
+	if st := restart(); !st.Reused || st.Scanned != 0 || st.Count != 2 {
+		t.Fatal("unnecessary rescan", st)
+	}
+	if err := os.Rename(before, filepath.Join(sub, "after.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "new"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "new", "inside.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if st := restart(); !st.Reused || st.Count != 4 {
+		t.Fatal("offline changes", st)
+	}
+	i := &Index{DB: db.DB}
+	if len(i.Search(t.Context(), "before", 1)) != 0 || len(i.Search(t.Context(), "after", 1)) != 1 || len(i.Search(t.Context(), "inside", 1)) != 1 {
+		t.Fatal("offline rename or new subtree not reflected")
+	}
+	cfg.Extensions = []string{"txt"}
+	if st := restart(); st.Reused || st.Count != 2 {
+		t.Fatal("changed rules must invalidate the old index", st)
+	}
+}
+
 func BenchmarkSearch50K(b *testing.B) {
 	d, err := storage.Open(b.TempDir())
 	if err != nil {

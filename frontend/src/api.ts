@@ -65,6 +65,7 @@ export type State = {
       Issue: string;
       Count: number;
       Scanned: number;
+      Reused: boolean;
       Skipped: number;
       Roots: string[];
     };

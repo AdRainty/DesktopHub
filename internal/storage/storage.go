@@ -21,11 +21,17 @@ type DB struct {
 }
 
 func Open(root string) (*DB, error) {
-	db, e := sql.Open("sqlite", filepath.Join(root, "hub.db"))
+	// SQLite resets connection-local settings on reconnect. Apply them to
+	// every handle, including the one used while a scan owns its connection.
+	const options = "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_pragma=trusted_schema(OFF)"
+	db, e := sql.Open("sqlite", filepath.Join(root, "hub.db")+options)
 	if e != nil {
 		return nil, e
 	}
-	db.SetMaxOpenConns(1)
+	// A full index scan reserves one connection between short transactions.
+	// Keep the other available for searches, scheduling and activity logging.
+	db.SetMaxOpenConns(2)
+	db.SetMaxIdleConns(1)
 	if e = migrate(db); e != nil {
 		db.Close()
 		return nil, e
@@ -33,7 +39,7 @@ func Open(root string) (*DB, error) {
 	return &DB{DB: db}, nil
 }
 func migrate(db *sql.DB) error {
-	if _, e := db.Exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;"); e != nil {
+	if _, e := db.Exec("PRAGMA journal_mode=WAL"); e != nil {
 		return e
 	}
 	var n int
