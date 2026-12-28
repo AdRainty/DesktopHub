@@ -25,7 +25,7 @@ func TestPowerTimer(t *testing.T) {
 	if os.Getenv("HUB_CHECK_POWER") != "1" {
 		t.Skip("opt-in wall clock test")
 	}
-	h, err := New(t.TempDir(), "test", true, true)
+	h, err := newTestHub(t.TempDir(), "test", true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestPowerTimer(t *testing.T) {
 
 func TestPowerDiagnosticsScope(t *testing.T) {
 	root, dest := t.TempDir(), t.TempDir()
-	h, err := New(root, "test", true, true)
+	h, err := newTestHub(root, "test", true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestPowerDiagnosticsScope(t *testing.T) {
 }
 
 func TestPowerSettingCompatibility(t *testing.T) {
-	h, err := New(t.TempDir(), "test", true, true)
+	h, err := newTestHub(t.TempDir(), "test", true, true)
 	if err != nil {
 		t.Fatal(err)
 	}

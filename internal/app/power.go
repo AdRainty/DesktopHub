@@ -6,6 +6,7 @@ import (
 	"desktophub/internal/keepalive"
 	platform "desktophub/internal/platform/windows"
 	"desktophub/internal/scheduler"
+	"desktophub/internal/startup"
 	"errors"
 	"fmt"
 	"github.com/lxn/win"
@@ -14,14 +15,21 @@ import (
 )
 
 func (h *Hub) initPower() error {
-	driver := platform.Power{Dry: h.dry}
-	h.planner = &scheduler.Engine{Schedule: h.cfg.Schedule, DB: h.db.DB, Bus: &h.bus, Execute: driver.Shutdown, Record: h.db.Record, Dry: h.dry}
-	if e := h.planner.Load(); e != nil {
+	h.mu.Lock()
+	cfg := h.cfg.Schedule
+	h.mu.Unlock()
+	planner := &scheduler.Engine{Schedule: cfg, DB: h.db.DB, Bus: &h.bus, Execute: platform.Power{Dry: h.dry}.Shutdown, Record: h.db.Record, Dry: h.dry}
+	if e := planner.Load(); e != nil {
 		return e
 	}
-	h.power = &keepalive.Controller{Bus: &h.bus, Driver: driver}
-	h.power.Connect()
-	h.shell.Message = h.message
+	if h.resetConsent && (h.warning != "" || planner.State(time.Now()).Authorized) {
+		if err := planner.Authorize(false); err != nil {
+			return err
+		}
+	}
+	h.powerMu.Lock()
+	h.planner = planner
+	h.powerMu.Unlock()
 	return nil
 }
 func (h *Hub) message(_ win.HWND, m uint32, w, l uintptr) bool {
@@ -30,7 +38,7 @@ func (h *Hub) message(_ win.HWND, m uint32, w, l uintptr) bool {
 		return h.files.ipc.Receive(w, l)
 	case win.WM_HOTKEY:
 		select {
-		case <-h.ready:
+		case <-h.launcherReady:
 		default:
 			return false
 		}
@@ -46,18 +54,18 @@ func (h *Hub) message(_ win.HWND, m uint32, w, l uintptr) bool {
 		if change.Pause != "" {
 			h.screen.Interrupt()
 		}
-		h.mu.Lock()
+		h.powerMu.Lock()
 		h.bus.Publish("session", change)
-		h.mu.Unlock()
+		h.powerMu.Unlock()
 		h.wake()
 	case 0x0218, 0x001e: // WM_POWERBROADCAST / WM_TIMECHANGE
 		if m == 0x0218 && (w == 4 || w == 6 || w == 7 || w == 18) {
 			if w == 4 {
 				h.screen.Interrupt()
 			}
-			h.mu.Lock()
+			h.powerMu.Lock()
 			h.power.Sleep(w == 4)
-			h.mu.Unlock()
+			h.powerMu.Unlock()
 		}
 		h.wake()
 	case win.WM_DISPLAYCHANGE:
@@ -66,12 +74,12 @@ func (h *Hub) message(_ win.HWND, m uint32, w, l uintptr) bool {
 		if w != 0 {
 			h.screen.Interrupt()
 		}
-		h.mu.Lock()
+		h.powerMu.Lock()
 		h.power.EndSession(w != 0, platform.EndSessionReason(w != 0, l))
-		if w == 0 {
+		if w == 0 && h.planner != nil {
 			h.planner.Cancel("Windows 取消关机")
 		}
-		h.mu.Unlock()
+		h.powerMu.Unlock()
 	}
 	return false
 }
@@ -81,8 +89,8 @@ func (h *Hub) wake() {
 	default:
 	}
 }
-func (h *Hub) startPower() {
-	if err := platform.SessionEvents(h.shell.Handle, true); err != nil {
+func (h *Hub) startPower(cfg config.Power) error {
+	if err := startup.Measure("会话通知", func() error { return platform.SessionEvents(h.shell.Handle, true) }); err != nil {
 		h.db.Record("会话通知不可用", err.Error()+" · 将定期复核")
 	}
 	h.bus.On("plan", func(any) { h.wake(); h.panel.Refresh() })
@@ -93,21 +101,21 @@ func (h *Hub) startPower() {
 		h.db.Record(entry.Event, entry.Detail)
 		h.panel.Refresh()
 	})
-	h.mu.Lock()
-	h.power.Configure(h.cfg.Power)
-	h.mu.Unlock()
-	h.wg.Add(1)
-	go func() {
-		defer h.wg.Done()
-		h.powerLoop(h.ctx)
-	}()
+	h.powerMu.Lock()
+	defer h.powerMu.Unlock()
+	if err := h.ctx.Err(); err != nil {
+		return err
+	}
+	h.power.Configure(cfg)
+	h.wg.Go(func() { h.powerLoop(h.ctx) })
+	return nil
 }
 
 func (h *Hub) powerLoop(ctx context.Context) {
 	for ctx.Err() == nil {
-		h.mu.Lock()
+		h.powerMu.Lock()
 		if ctx.Err() != nil {
-			h.mu.Unlock()
+			h.powerMu.Unlock()
 			return
 		}
 		now := time.Now()
@@ -122,7 +130,7 @@ func (h *Hub) powerLoop(ctx context.Context) {
 				wait = d
 			}
 		}
-		h.mu.Unlock()
+		h.powerMu.Unlock()
 		select {
 		case <-ctx.Done():
 			return
@@ -138,6 +146,8 @@ func (a *API) Schedule(c config.Schedule) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.powerMu.Lock()
+	defer h.powerMu.Unlock()
 	v := h.cfg
 	v.Schedule = c
 	if err := h.save(v); err != nil {
@@ -167,6 +177,8 @@ func (a *API) Power(c config.Power) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.powerMu.Lock()
+	defer h.powerMu.Unlock()
 	v := h.cfg
 	v.Power = c
 	if err := h.save(v); err != nil {
@@ -178,6 +190,9 @@ func (a *API) Power(c config.Power) error {
 }
 func (a *API) Plan(action, day, at string, n int) error {
 	h := a.h
+	if h.pending("power") {
+		return errors.New("关机计划正在初始化")
+	}
 	if !h.dry {
 		if action == "now" && !platform.Confirm("确认立即关闭这台 Windows 电脑？请先保存工作。") {
 			return errors.New("已取消")
@@ -186,8 +201,8 @@ func (a *API) Plan(action, day, at string, n int) error {
 			return errors.New("已取消")
 		}
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.powerMu.Lock()
+	defer h.powerMu.Unlock()
 	now := time.Now()
 	switch action {
 	case "authorize", "revoke":
@@ -204,8 +219,8 @@ func (a *API) Plan(action, day, at string, n int) error {
 	return errors.New("未知计划操作")
 }
 func (h *Hub) powerMenu() []platform.Action {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.powerMu.Lock()
+	defer h.powerMu.Unlock()
 	next := "自动关机已暂停"
 	p := h.planner.Next(time.Now())
 	if !p.Time.IsZero() {
@@ -215,7 +230,7 @@ func (h *Hub) powerMenu() []platform.Action {
 		}
 	}
 	power := "开启保活"
-	if h.cfg.Power.Enabled {
+	if h.power.Config.Enabled {
 		power = "关闭保活"
 	}
 	return []platform.Action{{Title: next, ID: "schedule"}, {Title: "修改今日时间…", ID: "schedule"}, {Title: "延迟 15 分钟", ID: "delay"}, {Title: "跳过今天", ID: "skip"}, {Title: power, ID: "toggle"}}

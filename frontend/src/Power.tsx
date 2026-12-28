@@ -25,6 +25,7 @@ export function Next({ s }: { s: State }) {
   ]
     .map((v) => String(v).padStart(2, "0"))
     .join(":");
+  if (s.loading.power) return <div className="next">正在读取关机计划…</div>;
   return (
     <div className="next">
       <span>

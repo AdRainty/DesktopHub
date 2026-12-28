@@ -6,6 +6,7 @@ import (
 	platform "desktophub/internal/platform/windows"
 	"desktophub/internal/scheduler"
 	"desktophub/internal/search"
+	"desktophub/internal/startup"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,18 +28,14 @@ type shortcuts struct {
 	inventory platform.Inventory
 	custom    []search.Item
 	window    *platform.Launcher
-	scanning  bool
+	scanning  atomic.Bool
+	apps      atomic.Int32
 	hotErr    string
 }
 
 func (h *Hub) startLauncher() {
 	s := &h.quick
-	s.mu.Lock()
-	err := h.reload()
-	s.mu.Unlock()
-	if err != nil {
-		h.db.Record("读取快捷项失败", err.Error())
-	}
+	done := startup.Begin("快速访问与热键")
 	s.window = &platform.Launcher{Shell: h.shell, Search: &s.catalog, Ctx: h.ctx, Theme: h.cfg.Theme, Execute: func(v search.Item, mode string) {
 		if e := h.execute(v, mode); e != nil {
 			platform.Alert(e.Error())
@@ -46,17 +44,29 @@ func (h *Hub) startLauncher() {
 	s.window.IconDir = filepath.Join(h.root, "site-icons")
 	s.window.WebsiteIcons = h.cfg.WebsiteIcons
 	s.window.IconsChanged = h.panel.IconsChanged
-	err = h.shell.Call(func() error {
+	err := h.shell.Call(func() error {
 		if e := s.window.Init(); e != nil {
 			return e
 		}
 		return s.window.Hotkey.Register(h.shell.Handle, h.cfg.Hotkey)
 	})
 	if err != nil {
-		h.db.Record("快捷启动", err.Error())
 		s.hotErr = err.Error()
 	}
+	done(err)
+}
+
+func (h *Hub) refreshLauncher() {
+	h.shell.Do(h.quick.window.RefreshCatalog)
+}
+
+func (h *Hub) loadShortcuts() error {
+	h.quick.mu.Lock()
+	err := h.reload()
+	h.quick.mu.Unlock()
+	h.refreshLauncher()
 	h.Binding().Rescan()
+	return err
 }
 
 // Release COM, shell extensions and temporary registry enumeration resources at the end of each scan.
@@ -78,36 +88,36 @@ func discover(ctx context.Context) (platform.Inventory, error) {
 func (a *API) Rescan() {
 	h := a.h
 	s := &h.quick
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.scanning || h.ctx.Err() != nil {
+	if h.ctx.Err() != nil || !s.scanning.CompareAndSwap(false, true) {
 		return
 	}
-	s.scanning = true
-	h.wg.Add(1)
-	go func() {
-		defer h.wg.Done()
+	h.wg.Go(func() {
+		done := startup.Begin("应用扫描")
+		defer func() {
+			s.scanning.Store(false)
+			h.panel.Refresh()
+		}()
 		v, scanErr := discover(h.ctx)
 		if scanErr != nil {
-			h.db.Record("应用扫描失败", scanErr.Error())
-			s.mu.Lock()
-			s.scanning = false
-			s.mu.Unlock()
-			h.panel.Refresh()
+			done(scanErr)
+			if h.ctx.Err() == nil {
+				h.db.Record("应用扫描失败", scanErr.Error())
+			}
 			return
 		}
 		s.mu.Lock()
 		s.inventory = v
 		err := h.reload()
-		s.scanning = false
 		s.mu.Unlock()
+		s.apps.Store(int32(len(v.Apps) - v.Only))
+		done(err)
 		if err != nil {
 			h.db.Record("快捷项异常", err.Error())
 		}
 		h.db.Record("应用扫描", fmt.Sprintf("共 %d 条，其中 %d 条仅登记", len(v.Apps), v.Only))
 		h.bus.Publish("search", len(v.Apps))
-		h.panel.Refresh()
-	}()
+		h.refreshLauncher()
+	})
 }
 func (h *Hub) reload() error {
 	s := &h.quick
@@ -369,6 +379,9 @@ func (h *Hub) execute(v search.Item, mode string) error {
 	return h.recordUse(v)
 }
 func (h *Hub) recordUse(v search.Item) error {
+	if h.pending("shortcuts") {
+		return nil // Built-in commands can run before the history store opens.
+	}
 	s := &h.quick
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -394,9 +407,7 @@ func (h *Hub) recordUse(v search.Item) error {
 	h.panel.Refresh()
 	return nil
 }
-func (h *Hub) quickState() map[string]any {
+func (h *Hub) quickState(hotErr string, loading bool) map[string]any {
 	s := &h.quick
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return map[string]any{"recent": s.catalog.Search(context.Background(), "", 9), "scanning": s.scanning, "apps": len(s.inventory.Apps) - s.inventory.Only, "hotErr": s.hotErr}
+	return map[string]any{"recent": s.catalog.Search(context.Background(), "", 9), "scanning": loading || s.scanning.Load(), "apps": s.apps.Load(), "hotErr": hotErr}
 }

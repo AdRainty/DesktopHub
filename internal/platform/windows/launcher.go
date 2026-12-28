@@ -196,6 +196,15 @@ func (l *Launcher) layout() {
 	l.repaint()
 }
 func (l *Launcher) repaint() { win.InvalidateRect(l.hwnd, nil, false) }
+
+// Refresh an open search after a provider comes online. Do not reset a user's
+// selection, interrupt composition or change the target of a queued Enter.
+func (l *Launcher) RefreshCatalog() {
+	if l.hwnd != 0 && win.IsWindowVisible(l.hwnd) && !l.ime && !l.menuOpen && l.queued == "" && !l.expanded && l.current == 0 {
+		l.update(l.query)
+	}
+}
+
 func (l *Launcher) update(q string) {
 	if l.cancel != nil {
 		l.cancel()

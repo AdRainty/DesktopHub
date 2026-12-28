@@ -5,6 +5,7 @@ package panel
 import (
 	"bufio"
 	"context"
+	"desktophub/internal/startup"
 	"encoding/json"
 	"errors"
 	"io"
@@ -36,7 +37,7 @@ type Owner struct {
 	closed   bool
 }
 
-func (o *Owner) Show(page string) error {
+func (o *Owner) Show(page string) (err error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.closed {
@@ -50,6 +51,14 @@ func (o *Owner) Show(page string) error {
 			return errors.New("设置窗口繁忙")
 		}
 	}
+	// Measure through the first request from the mounted UI, not just the
+	// creation of its process. React calls State when it attaches.
+	ready := startup.Begin("主窗口首屏数据")
+	defer func() {
+		if err != nil {
+			ready(err)
+		}
+	}()
 	exe, e := os.Executable()
 	if e != nil {
 		return e
@@ -92,6 +101,7 @@ func (o *Owner) Show(page string) error {
 	}()
 	go func() {
 		scan := bufio.NewScanner(out)
+		first := true
 		scan.Buffer(nil, 4<<20)
 		for scan.Scan() {
 			var m Message
@@ -99,6 +109,10 @@ func (o *Owner) Show(page string) error {
 				continue
 			}
 			value, err := o.Dispatch(m.Name, m.Args)
+			if first && m.Name == "State" {
+				ready(err)
+				first = false
+			}
 			reply := Message{ID: m.ID, Value: encode(value)}
 			if err != nil {
 				reply.Error = err.Error()
@@ -113,6 +127,9 @@ func (o *Owner) Show(page string) error {
 			cancel()
 		}
 		err := cmd.Wait()
+		if first {
+			ready(errors.Join(errors.New("主窗口在请求首屏数据前退出"), err))
+		}
 		cancel()
 		o.mu.Lock()
 		o.active = nil

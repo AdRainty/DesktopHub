@@ -48,7 +48,7 @@ type Catalog struct {
 	mu    sync.RWMutex
 	items []Item
 	usage map[string]Usage
-	Files SearchProvider
+	files SearchProvider
 }
 
 func keys(name string) []string {
@@ -123,6 +123,11 @@ func (i Item) rank(q string, now int64) int {
 	}
 	return points + int(min(i.Hits, 40))*2 + 1
 }
+func (c *Catalog) SetFiles(files SearchProvider) {
+	c.mu.Lock()
+	c.files = files
+	c.mu.Unlock()
+}
 func (c *Catalog) Replace(items []Item, u map[string]Usage) {
 	for j := range items {
 		items[j].Prepare()
@@ -155,6 +160,7 @@ func (c *Catalog) Search(ctx context.Context, raw string, limit int) []Item {
 	now := time.Now().UnixMilli()
 	out := []Item{}
 	c.mu.RLock()
+	provider := c.files
 	if only != "file" {
 		for _, i := range c.items {
 			if only == "bookmark" && i.Kind != "网址" {
@@ -187,8 +193,8 @@ func (c *Catalog) Search(ctx context.Context, raw string, limit int) []Item {
 		v.score = 4000
 		out = append(out, v)
 	}
-	if c.Files != nil && (q != "" || only == "file") && only != "bookmark" {
-		files := c.Files.Search(ctx, q, limit)
+	if provider != nil && (q != "" || only == "file") && only != "bookmark" {
+		files := provider.Search(ctx, q, limit)
 		c.mu.RLock()
 		for _, v := range files {
 			u := c.usage[v.ID]

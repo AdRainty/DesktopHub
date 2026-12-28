@@ -10,16 +10,13 @@ import (
 	"strings"
 )
 
-func (h *Hub) startCapture() {
+func (h *Hub) startCapture(cfg config.Capture) error {
 	s := &h.screen
 	s.Context = h.ctx
 	s.Shell = h.shell
 	s.DefaultDir = platform.DefaultCaptureDir(h.root, h.portable || h.dry)
 	s.Changed = h.panel.Refresh
-	if err := h.shell.Call(func() error { return s.Init(h.cfg.Capture) }); err != nil {
-		h.db.Record("截图与录屏", err.Error())
-	}
-	h.bus.On("shutdown", func(any) { h.shell.Do(s.Interrupt) })
+	return h.shell.Call(func() error { return s.Init(cfg) })
 }
 
 func (h *Hub) captureMenu() []platform.Action {
@@ -50,6 +47,9 @@ func (h *Hub) captureMenu() []platform.Action {
 
 func (a *API) CaptureAction(action string) error {
 	h := a.h
+	if h.pending("capture") {
+		return errors.New("截图与录屏正在初始化")
+	}
 	if action == "lastFolder" {
 		path := h.screen.Status().LastFile
 		if path == "" || !platform.SafeRoot(filepath.Dir(path)) {

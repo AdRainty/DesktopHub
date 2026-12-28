@@ -66,7 +66,11 @@ function Home({ s, go, run }: Props) {
           <h3>
             <Database /> {s.files.active}
           </h3>
-          <strong>{s.files.status.Count.toLocaleString()} 条</strong>
+          <strong>
+            {s.loading.index
+              ? "正在启动…"
+              : s.files.status.Count.toLocaleString() + " 条"}
+          </strong>
           <button className="link" onClick={() => go("index")}>
             {s.files.status.State}
             <ChevronRight />
@@ -132,12 +136,14 @@ function Settings({ s, run }: Props) {
           <input
             type="checkbox"
             checked={s.autostart}
-            disabled={s.dry}
+            disabled={s.dry || s.loading.autostart || s.loading.store}
             onChange={(e) =>
               run(api.Startup(e.target.checked), "登录启动已更新")
             }
           />
-          登录 Windows 时在托盘启动
+          {s.loading.autostart
+            ? "正在读取登录启动设置…"
+            : "登录 Windows 时在托盘启动"}
         </label>
         <p>
           {s.dry
@@ -151,6 +157,7 @@ function Settings({ s, run }: Props) {
           仅在本机保存成功打开的次数和时间，以及最近打开的文件路径。清除后会保留快捷项和置顶设置。
         </p>
         <button
+          disabled={s.loading.shortcuts}
           onClick={() => {
             if (confirm("清除全部启动使用记录？"))
               run(api.ClearUsage(), "使用记录已清除");
@@ -168,7 +175,17 @@ function Settings({ s, run }: Props) {
             ["backup", "备份数据"],
             ["restore", "恢复数据"],
           ].map(([k, v]) => (
-            <button key={k} onClick={() => run(api.Transfer(k), v + "完成")}>
+            <button
+              key={k}
+              disabled={
+                k !== "settings" &&
+                (s.loading.power ||
+                  (k === "load"
+                    ? s.loading.index || s.loading.capture
+                    : s.loading.shortcuts))
+              }
+              onClick={() => run(api.Transfer(k), v + "完成")}
+            >
               {v}
             </button>
           ))}
@@ -213,8 +230,12 @@ function App() {
   useEffect(() => {
     host.EventsOn("page", go);
     host.EventsOn("refresh", refresh);
-    api.Ready().then(go).catch(fail);
-    refresh();
+    api.Ready()
+      .then((initial: string) => {
+        go(initial);
+        refresh();
+      })
+      .catch(fail);
     const timer = setInterval(() => {
       if (!document.hidden) refresh();
     }, 15000);
@@ -228,6 +249,14 @@ function App() {
   }, [toast]);
   if (!s) return <p>{toast || "正在打开 Desktop Hub…"}</p>;
   const [title, , View] = pages[page];
+  const loading =
+    page === "home" || page === "settings"
+      ? false
+      : page === "schedule"
+        ? s.loading.power
+        : page === "logs"
+          ? s.loading.store
+          : s.loading[page];
   return (
     <div className="app" data-theme={s.cfg.Theme}>
       <aside>
@@ -253,7 +282,7 @@ function App() {
         </footer>
       </aside>
       <main key={page}>
-        {page !== "plugins" && (
+        {(page !== "plugins" || loading) && (
           <header>
             <h1>{title}</h1>
             {page === "home" && (
@@ -275,7 +304,13 @@ function App() {
           </div>
         )}
         {s.warning && <div className="warning">{s.warning}</div>}
-        <View {...{ s, go, run, startInPowerLog }} />
+        {loading ? (
+          <section role="status">
+            正在启动{title}… 完成后会自动显示，你可以先使用其他功能。
+          </section>
+        ) : (
+          <View {...{ s, go, run, startInPowerLog }} />
+        )}
       </main>
       {toast && (
         <button className="toast" onClick={() => tell("")}>

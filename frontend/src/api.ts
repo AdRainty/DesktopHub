@@ -40,6 +40,18 @@ export type Item = {
   Last?: number;
 };
 export type State = {
+  loading: Partial<
+    Record<
+      | "store"
+      | "autostart"
+      | "power"
+      | "shortcuts"
+      | "capture"
+      | "index"
+      | "plugins",
+      boolean
+    >
+  >;
   capture: {
     Phase:
       | ""

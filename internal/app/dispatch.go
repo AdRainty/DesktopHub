@@ -9,6 +9,11 @@ import (
 
 // Only this list can be called over the private child pipes.
 func (h *Hub) dispatch(method string, args []json.RawMessage) (any, error) {
+	// This pipe serves every panel request in order. Never queue one
+	// feature's requests behind a different, unfinished startup operation.
+	if h.loadingFor(method) {
+		return nil, errors.New("此功能正在启动，请稍后再试")
+	}
 	invalid := errors.New("参数无效")
 	decode := func(ptr ...any) bool {
 		if len(args) != len(ptr) {
@@ -125,8 +130,35 @@ func (h *Hub) dispatch(method string, args []json.RawMessage) (any, error) {
 		if !decode(&s, &d) {
 			return nil, invalid
 		}
+		if (s == "keepalive" && h.pending("power")) ||
+			((s == "backup" || s == "restore") && (h.pending("power") || h.pending("shortcuts"))) ||
+			(s == "load" && (h.pending("power") || h.pending("capture") || h.pending("index"))) {
+			return nil, errors.New("相关功能正在启动，请稍后再试")
+		}
 		return nil, api.Transfer(s, d)
 	default:
 		return nil, errors.New("未知界面操作")
 	}
+}
+
+func (h *Hub) loadingFor(method string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch method {
+	case "Startup":
+		return h.loading["autostart"] || h.loading["store"]
+	case "History", "PowerHistory":
+		return h.loading["store"]
+	case "Power", "Schedule", "Plan":
+		return h.loading["power"]
+	case "Shortcuts", "Rescan", "ClearUsage", "SaveShortcut", "DeleteShortcut":
+		return h.loading["shortcuts"]
+	case "Index":
+		return h.loading["index"]
+	case "Plugins", "InspectPlugin", "PluginAction":
+		return h.loading["plugins"]
+	case "CaptureAction", "CaptureOptions", "Hotkey":
+		return h.loading["capture"]
+	}
+	return false
 }

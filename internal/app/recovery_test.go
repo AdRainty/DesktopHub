@@ -11,6 +11,20 @@ import (
 	"time"
 )
 
+// Direct API tests skip the UI but use the same storage and consent startup
+// as the tray process.
+func newTestHub(root, name string, dry, portable bool) (*Hub, error) {
+	h, err := New(root, name, dry, portable)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.openStore(); err != nil {
+		h.Stop()
+		return nil, err
+	}
+	return h, nil
+}
+
 func TestMissingConfigRevokesStaleConsent(t *testing.T) {
 	root := t.TempDir()
 	d, e := storage.Open(root)
@@ -21,7 +35,7 @@ func TestMissingConfigRevokesStaleConsent(t *testing.T) {
 		t.Fatal(e)
 	}
 	d.Close()
-	h, e := New(root, "test", false, true)
+	h, e := newTestHub(root, "test", false, true)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -32,7 +46,7 @@ func TestMissingConfigRevokesStaleConsent(t *testing.T) {
 }
 func TestTransferRoundTrip(t *testing.T) {
 	root := t.TempDir()
-	h, e := New(root, "test", true, true)
+	h, e := newTestHub(root, "test", true, true)
 	if e != nil {
 		t.Fatal(e)
 	}

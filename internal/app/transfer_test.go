@@ -8,7 +8,7 @@ import (
 )
 
 func TestPortableBackup(t *testing.T) {
-	h, e := New(t.TempDir(), "test", true, true)
+	h, e := newTestHub(t.TempDir(), "test", true, true)
 	if e != nil {
 		t.Fatal(e)
 	}

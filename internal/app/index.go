@@ -19,10 +19,9 @@ type fileService struct {
 	ipc    platform.Everything
 }
 
-func (h *Hub) startIndex() {
+func (h *Hub) prepareIndex() {
 	f := &h.files
 	f.ipc.Reply = h.shell.Handle
-	f.index.DB = h.db.DB
 	f.index.Data = h.root
 	f.index.Notify = func() {
 		if h.ctx.Err() == nil {
@@ -32,10 +31,6 @@ func (h *Hub) startIndex() {
 	h.bus.On("index", func(any) { h.panel.Refresh() })
 	f.engine.Native = &f.index
 	f.engine.Everything = &f.ipc
-	h.quick.catalog.Files = &f.engine
-	if e := h.applyIndex(h.cfg.Index, false); e != nil {
-		h.db.Record("索引失败", e.Error())
-	}
 }
 func (h *Hub) applyIndex(c config.Index, rebuild bool) error {
 	h.files.engine.Set(c.Backend)
@@ -87,8 +82,11 @@ func (a *API) Index(c config.Index, action string) error {
 	h.db.Record("索引配置", action+" · "+c.Backend)
 	return nil
 }
-func (h *Hub) indexState() map[string]any {
+func (h *Hub) indexState(loading bool) map[string]any {
 	f := &h.files
+	if loading {
+		return map[string]any{"active": "文件搜索", "status": nativeindex.Status{State: "正在准备索引…"}}
+	}
 	name, reason := f.engine.Active()
 	return map[string]any{"active": name, "reason": reason, "status": f.index.Status()}
 }

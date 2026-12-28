@@ -3,22 +3,36 @@ package app
 import (
 	platform "desktophub/internal/platform/windows"
 	"desktophub/internal/plugins"
+	"desktophub/internal/startup"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 )
 
-func (h *Hub) startPlugins() {
+func (h *Hub) startPlugins() error {
+	done := startup.Begin("插件数据库")
 	m, err := plugins.Open(h.root, h.panel.PluginsChanged)
+	done(err)
 	if err != nil {
-		// A damaged plugin store must not take down the tray or the scheduler.
-		h.db.Record("插件市场不可用", err.Error())
-		return
+		return err
+	}
+	h.mu.Lock()
+	theme := h.cfg.Theme
+	h.mu.Unlock()
+	m.SetTheme(theme)
+	if h.ctx.Err() == nil {
+		done := startup.Begin("恢复已启用插件")
+		m.Resume()
+		done(nil)
+	}
+	h.mu.Lock()
+	if h.cfg.Theme != theme {
+		m.SetTheme(h.cfg.Theme)
 	}
 	h.plugins = m
-	m.SetTheme(h.cfg.Theme)
-	m.Resume()
+	h.mu.Unlock()
+	return nil
 }
 
 func (h *Hub) pluginRequest(method string, args []json.RawMessage) (any, error) {

@@ -6,6 +6,7 @@ import (
 	"desktophub/internal/config"
 	platform "desktophub/internal/platform/windows"
 	"desktophub/internal/search"
+	"desktophub/internal/startup"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -110,6 +111,7 @@ type scan struct {
 }
 
 func (i *Index) loop(ctx context.Context, c config.Index, roots []string) {
+	done := startup.Begin("目录监听与首次索引校验")
 	s := &scan{Index: i, cfg: c, ctx: ctx, dirs: map[string]bool{}, ext: map[string]bool{}, self: fold(i.Data)}
 	for _, v := range c.Exclude {
 		s.dirs[fold(v)] = true
@@ -154,7 +156,17 @@ func (i *Index) loop(ctx context.Context, c config.Index, roots []string) {
 	}
 	defer workers.Wait()
 	// Start watching before checking changes made while the app was closed.
-	period := time.NewTimer(s.resume())
+	next := s.resume()
+	if err := ctx.Err(); err != nil {
+		done(err)
+		return
+	}
+	if issue := i.Status().Issue; issue != "" {
+		done(errors.New(issue))
+	} else {
+		done(nil)
+	}
+	period := time.NewTimer(next)
 	defer period.Stop()
 	for ctx.Err() == nil {
 		select {

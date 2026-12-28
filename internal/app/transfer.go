@@ -49,8 +49,8 @@ type backup struct {
 }
 
 func (h *Hub) exportData() ([]byte, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.powerMu.Lock()
+	defer h.powerMu.Unlock()
 	h.quick.mu.Lock()
 	defer h.quick.mu.Unlock()
 	b := backup{Version: 1, Shortcuts: h.quick.custom, Dates: h.planner.State(time.Now()).Dates}
@@ -109,8 +109,8 @@ func parseBackup(data []byte) (backup, error) {
 	return b, nil
 }
 func (h *Hub) restore(b backup) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.powerMu.Lock()
+	defer h.powerMu.Unlock()
 	h.quick.mu.Lock()
 	defer h.quick.mu.Unlock()
 	if h.planner.State(time.Now()).Pending {
@@ -170,17 +170,21 @@ func (h *Hub) importConfig(c config.Settings) error {
 	c.Power.Enabled = false
 	c.Schedule.Enabled = false
 	h.mu.Lock()
+	h.powerMu.Lock()
 	if err := h.planner.Authorize(false); err != nil {
+		h.powerMu.Unlock()
 		h.mu.Unlock()
 		return err
 	}
 	if err := h.save(c); err != nil {
+		h.powerMu.Unlock()
 		h.mu.Unlock()
 		return err
 	}
 	h.power.Configure(c.Power)
 	h.planner.Schedule = c.Schedule
 	h.planner.Reset()
+	h.powerMu.Unlock()
 	e := h.applyIndex(c.Index, true)
 	h.mu.Unlock()
 	var launcherErr error

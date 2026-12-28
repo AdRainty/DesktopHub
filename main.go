@@ -6,6 +6,7 @@ import (
 	"desktophub/internal/config"
 	"desktophub/internal/panel"
 	platform "desktophub/internal/platform/windows"
+	"desktophub/internal/startup"
 	"desktophub/internal/storage"
 	"embed"
 	"encoding/json"
@@ -72,9 +73,11 @@ func run() error {
 	if *child {
 		client := &panel.Client{}
 		slog.SetDefault(slog.New(slog.NewJSONHandler(&storage.Log{Path: filepath.Join(dir, "ui.log")}, nil)))
+		domReady := startup.Begin("WebView2")
 		return wails.Run(&options.App{EnableFraudulentWebsiteDetection: true, Title: "Desktop Hub", Width: 1060, Height: 738, MinWidth: 780, MinHeight: 560,
 			AssetServer: &assetserver.Options{Assets: assets}, OnStartup: client.Start, Bind: []interface{}{client},
 			OnDomReady: func(ctx context.Context) {
+				domReady(nil)
 				slog.Info("WebView2 就绪")
 				if testReady != nil {
 					testReady(ctx, dir, name)
@@ -91,6 +94,7 @@ func run() error {
 		return e
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&storage.Log{Path: filepath.Join(dir, "hub.log")}, nil)))
+	slog.Info("Desktop Hub 启动", "pid", os.Getpid(), "background", *background, "dry", *dry)
 	h, e := app.New(dir, name, *dry, *portable)
 	if e != nil {
 		return e
